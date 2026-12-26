@@ -181,7 +181,7 @@ export default function BronPaneel() {
       {props.canCompare && (
         <div className="mb-3">
           <Button variant="outline" size="sm"
-            onClick={() => callAction({ name: "compare_source", payload: { id: props.id } })}>
+            onClick={() => window.vaidyaOpen("compare", props.id)}>
             🔍 Compare versions
           </Button>
         </div>

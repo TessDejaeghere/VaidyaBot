@@ -15,6 +15,8 @@ LOCAL_MODEL = "local"
 # Een klein model op een gewone laptop: minder en kortere bronnen, zonder het Sanskriet (dat kost veel tijd om te lezen).
 LOCAL_SOURCES, LOCAL_CHARS = 5, 1200
 ROOT_SHARE, ROOT_PER_WORK, COMPARE_EXTRA = 0.5, 5, 5  # plaatsen voor verzen; bij vergelijken: per werk, en daarnaast de beste overige
+LEAD_CHARS = 500
+LEAD_VERSES = 2  # zoveel verzen vóór een buurvers, alleen om te tonen waar het over gaat
 NEIGHBOUR_CHARS = 1500  # een langer buurstuk (proza) kost te veel; het Sanskriet en de vertaling samen
 
 SYSTEM = """You are a philological research assistant for the classical Ayurvedic works \
@@ -39,7 +41,9 @@ question or the passages. Give Sanskrit terms in IAST.
 9. "The three compendia" are the Carakasaṃhitā, the Suśrutasaṃhitā and the Aṣṭāṅgahṛdaya. When works are compared, treat \
 each of them, say what each root text states, and do not present a commentator's view as the root text's.
 10. Do not equate an ancient condition with a modern diagnosis (such as syphilis): at most say it may correspond to it.
-11. Consecutive verses can treat different conditions. Do not apply the treatment in one verse to the condition in the next unless the text says so.
+11. Consecutive verses can treat different conditions. Do not apply the treatment in one verse to the condition in the next unless the text says so. \
+"This", "that" or "she" in a verse refers to what came BEFORE it, never to the condition a later verse introduces. Where "Leads on from" is given \
+with a passage, it shows what that passage is about; it is not a numbered source.
 
 TERMINOLOGY, set by the researcher. This is about wording and interpretation; it is not a source and needs no citation. \
 Many of the translations do not follow it yet: then use the researcher's term yourself, without commenting on the translation. Also inside quotations: put the researcher's term \
@@ -116,10 +120,29 @@ def _researchers_term(text: str, sanskrit: str) -> str:
     return OLD_TERM.sub(lambda m: f"[third-gender]{m[3]}" if m[3] else f"[third-gender person{m[2]}]", text)
 
 
+def _lead(r: dict, searcher: Searcher, verses: int) -> str:
+    """De vertaling van de verzen vóór een buurvers. Zo'n vers zegt vaak "dit" of "zij" zonder het onderwerp te noemen: "behandel dit als
+    raktapitta" (Su. Śā. 2.20) gaat over het overmatige bloeden van 2.18, niet over de amenorroe van 2.21."""
+    lines, x = [], r
+    for _ in range(verses):
+        prev = dict(searcher.neighbours(x)).get("before")
+        if not prev or not prev["poem"]:
+            break
+        whole = _whole_verse(prev, x)
+        text = whole["translation"] if whole else translation(prev)[0]
+        if not text or len(text) > LEAD_CHARS:
+            break
+        lines.insert(0, _researchers_term(text, prev['text_iast']))  # zonder versnummer: dat zou het model als bron aanhalen
+        x = prev
+    return " ".join(lines)
+
+
 def _context_block(i: int, r: dict) -> str:
     text, lang = translation(r)
     beside = f", {r['beside']}" if r.get("beside") else ""
     head = f"[#{i}] {citation(r)} ({kind(r)}{beside})"
+    if r.get("lead"):
+        head += f"\nLeads on from: {r['lead']}"
     if whole := r.get("whole"):
         return f"{head}\nSanskrit: {whole['sanskrit']}\nTranslation (English, proposed): {_researchers_term(whole['translation'], whole['sanskrit'])}"
     tr = f"\nTranslation ({'English' if lang == 'en' else 'Dutch'}, proposed): {_researchers_term(text, r['text_iast'])}" if text else ""
@@ -140,7 +163,7 @@ def _neighbours(sources: list[dict], searcher: Searcher) -> list[dict]:
         for where, x in searcher.neighbours(r):
             if x["id"] not in seen and len(x["text_iast"]) + len(translation(x)[0] or "") <= NEIGHBOUR_CHARS:
                 seen.add(x["id"])
-                out.append({**x, "confidence": None, "note": "neighbouring verse", "beside": f"directly {where} [#{i}]"})
+                out.append({**x, "confidence": None, "note": "neighbouring verse", "beside": f"directly {where} [#{i}]" + ("; its 'this' or 'in that condition' means what [#%d] describes" % i if where == "after" else "")})
     return out
 
 
@@ -232,6 +255,8 @@ def answer(query: str, searcher: Searcher, k: int = 8,
     if not local:
         for r in read:
             r["whole"] = _whole_verse(r, dict(searcher.neighbours(r)).get("after"))
+            if r["poem"] and r.get("beside"):  # een vers erna volgt op het gevonden vers: dat ene volstaat
+                r["lead"] = _lead(r, searcher, LEAD_VERSES if r["beside"].startswith("directly before") else 1)
     context = "\n\n".join((_short_block if local else _context_block)(i, r) for i, r in enumerate(read, 1))
     messages = [{"role": "system", "content": SYSTEM_LOCAL if local else SYSTEM},
                 {"role": "user", "content": f"SOURCE PASSAGES:\n\n{context}\n\n"

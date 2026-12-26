@@ -24,7 +24,7 @@ All texts come from the **eTexts of the Suśruta Project**: about 29,900 passage
 
 ## Your OpenRouter key
 
-The online models work with your own account on [openrouter.ai](https://openrouter.ai). The button **🔑 OpenRouter key** below the welcome message shows the steps and lets you fill in or replace your key. A question costs about 1.5 to 3.5 cents. The key stays on this computer. Do not type it as an ordinary message.
+The online models work with your own account on [openrouter.ai](https://openrouter.ai). The page **🔑 OpenRouter key** in the menu on the left shows the steps and lets you fill in or replace your key. A question costs about 1.5 to 3.5 cents. The key stays on this computer. Do not type it as an ordinary message.
 
 ## How it works
 

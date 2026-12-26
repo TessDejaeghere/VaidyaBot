@@ -174,3 +174,13 @@ img[alt^="Avatar"], .message-avatar img {
 
 /* Het ontwerp is op licht gemaakt; in de donkere stand is de tekst onleesbaar. */
 #theme-toggle { display: none; }
+
+/* menu links en de pagina's die over het gesprek liggen (public/nav.js) */
+#vb-nav { display: flex; flex-direction: column; gap: 2px; padding: 4px 12px 12px; margin-bottom: 4px; border-bottom: 1px solid rgba(201, 162, 39, .45); }
+#vb-nav button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 10px; border-radius: 7px; font-size: 14px; text-align: left; color: #3b2a24; }
+#vb-nav button:hover { background: rgba(201, 162, 39, .16); }
+#vb-nav button[aria-current] { background: #6D2B22; color: #fff; font-weight: 600; }
+#vb-nav button:focus-visible { outline: 2px solid #C9A227; outline-offset: 1px; }
+#vb-pages { position: fixed; right: 0; bottom: 0; z-index: 40; background: #FDFBF6; }
+#vb-pages[hidden], #vb-pages iframe[hidden] { display: none; }
+#vb-pages iframe { width: 100%; height: 100%; border: 0; display: block; }

@@ -17,7 +17,8 @@ from chainlit.data.sql_alchemy import SQLAlchemyDataLayer
 from chainlit.server import app as web
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from rag import articles, compare, lexicon_extra, literature, local_llm, notes, paths, update  # noqa: E402
+from app import pages  # noqa: E402
+from rag import articles, compare, literature, local_llm, notes, paths, update  # noqa: E402
 from rag.grammar import analysis  # noqa: E402
 from rag.halves import split_translation, split_verse  # noqa: E402
 from rag.answer import LOCAL_MODEL, answer, citation, origin_note, export_rows, kind, translation  # noqa: E402
@@ -42,7 +43,7 @@ class FreshFiles:
             if message["type"] == "http.response.start":
                 message["headers"] = [*message["headers"], (b"cache-control", b"no-cache")]
             await send(message)
-        fresh = scope["type"] == "http" and scope["path"].startswith("/public/") and scope["path"].endswith((".jsx", ".css"))
+        fresh = scope["type"] == "http" and scope["path"].startswith("/public/") and scope["path"].endswith((".jsx", ".css", ".js"))
         await self.app(scope, receive, with_header if fresh else send)
 
 
@@ -185,6 +186,9 @@ def get_searcher() -> Searcher:
     return _searcher
 
 
+pages.register(web, get_searcher, demo=bool(DEMO_PASSWORD))
+
+
 def _preload() -> None:
     try:
         get_searcher()
@@ -232,12 +236,11 @@ async def _key_panel(status: str) -> None:
 
 
 async def _name_thread(name: str) -> None:
-    """Een gesprek dat met een knop begint, heet anders in de zijbalk naar de interne knopnaam; de eerste vraag geeft het zijn echte naam."""
+    """Een gesprek dat met een pdf begint, heeft nog geen vraag als naam; de eerste vraag geeft het zijn echte naam."""
     if not cl.user_session.get("last_query") and not cl.user_session.get("button_name"):
         cl.user_session.set("button_name", True)
-        await asyncio.sleep(0.4)  # Chainlit schrijft tegelijk de knopnaam weg; de laatste wint
+        await asyncio.sleep(0.4)  # Chainlit schrijft tegelijk zelf een naam weg; de laatste wint
         await cl.context.emitter.init_thread(name)
-        await asyncio.sleep(1)  # de pagina springt nu naar het gesprek en sluit daarbij het zijpaneel
 
 
 @cl.action_callback("set_key")
@@ -333,14 +336,11 @@ async def start() -> None:
         "Below each answer you will find the source passages with the original Sanskrit and a "
         "proposed translation. "
         "Type **export** to save the latest results as an Excel file."
+        "\n\nIn the menu on the left you find the glossary, your notes"
+        + ("" if DEMO_PASSWORD else ", the articles") + (" and the comparison of text versions" if compare.available() else "")
+        + ". Your conversation stays open while you look at them."
         "\n\nIn the settings (the gear icon in the message box) you choose which works and **which commentators** to search"
         + (", and whether to use an online model or an open-source model on this computer." if local_llm.available() else "."),
-        actions=[cl.Action(name="open_glossary", payload={}, label="📖 Glossary"),
-                 cl.Action(name="list_notes", payload={}, label="📝 My notes")]
-        + ([] if DEMO_PASSWORD else [cl.Action(name="list_articles", payload={}, label="📚 My articles")])
-        + ([cl.Action(name="open_compare", payload={}, label="🔍 Compare text versions")]
-           if compare.available() else [])
-        + ([] if DEMO_PASSWORD else [cl.Action(name="set_key", payload={}, label="🔑 OpenRouter key")]),
     ).send()
     if not DEMO_PASSWORD and not openrouter.has_key():
         await _key_panel("VaidyaBot needs a key to answer questions online. You only have to do this once.")
@@ -545,53 +545,6 @@ def _by() -> str:
     return user.identifier if user else "onderzoeker"
 
 
-async def _show_chapter(work: str, section: int, ch: int) -> None:
-    """Hoofdstuk in het gesprek tonen; bladeren ververst hetzelfde scherm."""
-    data = await cl.make_async(compare.chapter)(work, section, ch)
-    props = {**data, "toc": compare.toc()}
-    el = cl.user_session.get("compare_element")
-    if el:
-        el.props = props
-        await el.update()
-        return
-    el = cl.CustomElement(name="VergelijkPaneel", props=props, display="inline")
-    cl.user_session.set("compare_element", el)
-    await cl.Message("**Compare text versions**: eTexts next to SARIT.", elements=[el]).send()
-
-
-@cl.action_callback("open_compare")
-async def on_open_compare(action: cl.Action) -> None:
-    p = action.payload
-    if not p.get("browse"):  # nieuw geopend: onderaan in het gesprek zetten
-        cl.user_session.set("compare_element", None)
-    toc = compare.toc()
-    work = p.get("work") if p.get("work") in toc else next(iter(toc))
-    sections = {s: chapters for s, _, chapters in toc[work]["sections"]}
-    section = p.get("section") if p.get("section") in sections else next(iter(sections))
-    ch = p.get("chapter") if p.get("chapter") in sections[section] else sections[section][0]
-    await _show_chapter(work, section, ch)
-    if not p.get("browse"):
-        await _name_thread("Compare text versions")
-
-
-@cl.action_callback("compare_source")
-async def on_compare_source(action: cl.Action) -> None:
-    data = await cl.make_async(compare.verse)(action.payload["id"])
-    if not data:
-        return
-    i = next((n for n, r in enumerate(cl.user_session.get("last_sources") or [], 1)
-              if r["id"] == action.payload["id"]), None)
-    el = cl.CustomElement(name="VergelijkPaneel", props={**data, "back": i}, display="inline")
-    await cl.ElementSidebar.set_elements([el], key=f"vgl-{action.payload['id']}")
-    await cl.ElementSidebar.set_title("Compare text versions")
-
-
-@cl.action_callback("save_choice")
-async def on_save_choice(action: cl.Action) -> None:
-    p = action.payload
-    compare.save_choice(p["id"], p.get("choice") or "", p.get("note") or "", by=_by())
-
-
 @cl.action_callback("export_excel")
 async def on_export(action: cl.Action) -> None:
     await do_export()
@@ -618,47 +571,6 @@ async def on_open_source(action: cl.Action) -> None:
     await cl.ElementSidebar.set_title(f"Source #{i} — {short_name(r['work'], r['commentator'])}, {r['section']} {r['chapter_n']}.{r['passage']}")
 
 
-# -- glossarium in het zijpaneel (rag/lexicon_extra.py) -------------------------
-@cl.action_callback("open_glossary")
-async def on_open_glossary(action: cl.Action) -> None:
-    await _name_thread("Glossary")
-    cl.user_session.set("glossary_open", False)
-    # De paginasprong van een nieuw gesprek kan het paneel weer sluiten. Het paneel meldt zelf dat het open staat; blijft dat uit, dan opnieuw.
-    for _ in range(3):
-        el = cl.CustomElement(name="GlossariumPaneel", props={"rows": lexicon_extra.glossary(lexicon_extra.base_list())}, display="inline")
-        await cl.ElementSidebar.set_elements([el], key=f"glossarium-{time.time()}")
-        await cl.ElementSidebar.set_title("Glossary")
-        await asyncio.sleep(1.5)
-        if cl.user_session.get("glossary_open"):
-            break
-
-
-@cl.action_callback("glossary_opened")
-async def on_glossary_opened(action: cl.Action) -> None:
-    cl.user_session.set("glossary_open", True)
-
-
-async def _refresh_terms() -> None:
-    """De zoekmachine kan nog aan het laden zijn; het venster wacht daar niet op."""
-    (await asyncio.to_thread(get_searcher)).refresh_lexicon()
-
-
-@cl.action_callback("glossary_change")
-async def on_glossary_change(action: cl.Action) -> dict:
-    p, base = action.payload, lexicon_extra.base_list()
-    try:
-        if p["do"] == "save":
-            lexicon_extra.save_term(base, p["term"], p["variants"], p["description"], p.get("id") or "")
-        elif p["do"] == "delete":
-            lexicon_extra.delete_term(base, p["id"])
-        elif p["do"] == "restore":
-            lexicon_extra.restore_term(p["id"])
-    except ValueError as e:
-        return {"error": str(e)}
-    _background(_refresh_terms())
-    return {"rows": lexicon_extra.glossary(base)}
-
-
 # -- notities: gemiste passages en bijsturingen (rag/notes.py) ----------------
 async def _note_panel(mode: str, **props) -> None:
     key = f"notes_{mode}_{len(cl.user_session.get('note_panels') or {})}"
@@ -673,12 +585,6 @@ async def _note_update(panel: str, **props) -> None:
         await el.update()
 
 
-def _note_rows() -> list[dict]:
-    s = get_searcher()
-    return [{**{k: n[k] for k in ("note_id", "kind", "question", "text")},
-             "refs": "; ".join(citation(r) for i in n["passages"] if (r := s.by_id(i)))} for n in notes.load()]
-
-
 @cl.action_callback("add_note")
 async def on_add_note(action: cl.Action) -> None:
     question = cl.user_session.get("last_query") or ""
@@ -687,12 +593,6 @@ async def on_add_note(action: cl.Action) -> None:
         return
     rows = await cl.make_async(notes.sections)(get_searcher(), list(WORKS))
     await _note_panel("passage", question=question, sections=[{**r, "title": WORKS[r["work"]]} for r in rows])
-
-
-@cl.action_callback("list_notes")
-async def on_list_notes(action: cl.Action) -> None:
-    await _note_panel("list", notes=await cl.make_async(_note_rows)())
-    await _name_thread("My notes")
 
 
 @cl.action_callback("note_lookup")
@@ -715,59 +615,10 @@ async def on_note_save(action: cl.Action) -> None:
     await _note_update(p["panel"], done={
         "passage": "Saved. This passage is now used for this question and for questions like it.",
         "remark": "Saved. VaidyaBot reads this note only with questions about this subject.",
-        "rule": "Saved. VaidyaBot reads this rule with every question."}[p["kind"]] + " You find it under 📝 My notes.")
-
-
-@cl.action_callback("note_edit")
-async def on_note_edit(action: cl.Action) -> None:
-    notes.edit(action.payload["id"], action.payload["text"])
-    await _note_update(action.payload["panel"], notes=await cl.make_async(_note_rows)())
-
-
-@cl.action_callback("note_delete")
-async def on_note_delete(action: cl.Action) -> None:
-    notes.delete(action.payload["id"])
-    await _note_update(action.payload["panel"], notes=await cl.make_async(_note_rows)())
+        "rule": "Saved. VaidyaBot reads this rule with every question."}[p["kind"]] + " You find it under 📝 My notes, in the menu on the left.")
 
 
 # -- eigen onderzoeksartikelen (rag/articles.py) -------------------------------
-async def _article_panel(panel: str | None = None) -> None:
-    rows = await asyncio.to_thread(articles.load)
-    if el := (cl.user_session.get("article_panels") or {}).get(panel):
-        el.props = {**el.props, "articles": rows}
-        await el.update()
-        return
-    panels = cl.user_session.get("article_panels") or {}
-    key = f"articles_{len(panels)}"
-    el = cl.CustomElement(name="ArtikelPaneel", props={"panel": key, "articles": rows}, display="inline")
-    cl.user_session.set("article_panels", {**panels, key: el})
-    await cl.Message("", elements=[el]).send()
-
-
-@cl.action_callback("list_articles")
-async def on_list_articles(action: cl.Action) -> None:
-    if not DEMO_PASSWORD:
-        await _article_panel()
-        await _name_thread("My articles")
-
-
-@cl.action_callback("article_add")
-async def on_article_add(action: cl.Action) -> None:
-    if DEMO_PASSWORD:
-        return  # de online demo bewaart geen artikelen van anderen
-    if not openrouter.has_key():
-        await _key_panel("VaidyaBot needs a key to make articles searchable.")
-        return
-    files = await cl.AskFileMessage("Choose one or more PDF files.", accept={"application/pdf": [".pdf"]}, max_files=10,
-                                    max_size_mb=articles.MAX_MB, timeout=600).send()
-    try:
-        if files:
-            await _add_articles(files)
-            await _article_panel()
-    finally:
-        await cl.context.emitter.task_end()  # Chainlit laat na een uploadvraag uit een knop anders de stopknop staan
-
-
 async def _add_articles(files: list) -> None:
     msg = cl.Message("⏳ Reading…")
     await msg.send()
@@ -784,20 +635,8 @@ async def _add_articles(files: list) -> None:
             cl.logger.exception("article failed")
             done.append(f"⚠️ {f.name}: this did not work. Check your internet connection and your OpenRouter credit, and try again.")
     await asyncio.sleep(0.5)  # anders kan het bewaren van "Reading…" dit resultaat nog inhalen
-    msg.content = "\n\n".join(done) + ("\n\nPlease check author, year and title in the list, and correct them where needed, under 📚 My articles." if "✅" in "".join(done) else "")
+    msg.content = "\n\n".join(done) + ("\n\nPlease check author, year and title in the list, and correct them where needed, under 📚 Articles in the menu on the left." if "✅" in "".join(done) else "")
     await msg.update()
-
-
-@cl.action_callback("article_edit")
-async def on_article_edit(action: cl.Action) -> None:
-    await asyncio.to_thread(articles.edit, action.payload["id"], action.payload)
-    await _article_panel(action.payload["panel"])
-
-
-@cl.action_callback("article_delete")
-async def on_article_delete(action: cl.Action) -> None:
-    await asyncio.to_thread(articles.delete, action.payload["id"])
-    await _article_panel(action.payload["panel"])
 
 
 @cl.action_callback("open_article")
@@ -898,8 +737,7 @@ async def main(message: cl.Message) -> None:
         else:
             await _key_panel("VaidyaBot needs a key to make articles searchable.")
         if not query:
-            await _article_panel()
-            await _name_thread("My articles")
+            await _name_thread("Articles")
             return
     if query.lower() in ("exporteer", "export", "exporteren"):
         await do_export()

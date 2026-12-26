@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 
-// Notities van de onderzoeker: een gemiste passage, een bijsturing, of het overzicht van alles wat bewaard is.
+// Een notitie bij een antwoord: een gemiste passage of een bijsturing. Het overzicht staat op de pagina My notes (public/pages).
 // Keuzes die de server terugstuurt staan in props: Chainlit bouwt een paneel in het gesprek soms opnieuw op.
 const kop = { color: "#6D2B22" };
 const serif = { fontFamily: "Cambria, Georgia, serif" };
@@ -18,7 +18,6 @@ export default function NotitiePaneel() {
   const [verse, setVerse] = useState(ref.verse || "");
   const [text, setText] = useState("");
   const [always, setAlways] = useState(false);
-  const [edit, setEdit] = useState(null); // id van de notitie die open staat
   const [busy, setBusy] = useState(false);
   const kaderRef = useRef(null);
   useEffect(() => { kaderRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, []); // een nieuw paneel komt meteen in beeld
@@ -76,45 +75,16 @@ export default function NotitiePaneel() {
     </>);
   }
 
-  if (props.mode === "remark") {
-    return kader(<>
-      <h3 className="font-bold mb-1" style={kop}>Adjust the answers</h3>
-      {vraag}
-      <p className="mb-2">What should VaidyaBot do differently, or know? One subject per note works best.</p>
-      <Textarea rows={4} maxLength={600} value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: in these texts ṛtu also means the days on which conception is possible, not only the menses." />
-      <div className="my-2">
-        <label className="block"><input type="radio" checked={!always} onChange={() => setAlways(false)} /> Only for questions about this subject</label>
-        <label className="block"><input type="radio" checked={always} onChange={() => setAlways(true)} /> For every question (general rule)</label>
-      </div>
-      {props.error && <p style={{ color: "#8a6d1a" }}>{props.error}</p>}
-      <Button size="sm" disabled={busy || !text.trim()} onClick={() => stuur("note_save", { kind: always ? "rule" : "remark", question: props.question, text })}>Save</Button>
-    </>);
-  }
-
-  const SOORT = { rule: "For every question", remark: "About a subject", passage: "Passages that belong with a question" };
-  const notes = props.notes || [];
   return kader(<>
-    <h3 className="font-bold mb-1" style={kop}>My notes</h3>
-    {notes.length === 0 && <p>You have no notes yet. Below each answer you can add a passage that was missed, or adjust the answer.</p>}
-    {Object.entries(SOORT).map(([soort, titel]) => notes.some((n) => n.kind === soort) && (
-      <div key={soort} className="mt-3">
-        <p className="font-semibold" style={kop}>{titel}</p>
-        {notes.filter((n) => n.kind === soort).map((n) => (
-          <div key={n.note_id} className="mt-2" style={{ borderLeft: "2px solid #C9A227", paddingLeft: "0.75rem" }}>
-            {edit === n.note_id ? (
-              <>
-                <Textarea rows={3} maxLength={600} value={text} onChange={(e) => setText(e.target.value)} />
-                <Button size="sm" className="mt-1" disabled={busy || !text.trim()} onClick={() => { setEdit(null); stuur("note_edit", { id: n.note_id, text }); }}>Save</Button>
-              </>
-            ) : <p>{n.kind === "passage" ? n.refs : n.text}</p>}
-            {n.question && n.kind !== "rule" && <p className="text-xs italic opacity-80">With the question: {n.question}</p>}
-            <div className="flex gap-1">
-              {n.kind !== "passage" && edit !== n.note_id && <Button variant="ghost" size="sm" onClick={() => { setEdit(n.note_id); setText(n.text); }}>✏️ edit</Button>}
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => stuur("note_delete", { id: n.note_id })}>🗑 delete</Button>
-            </div>
-          </div>
-        ))}
-      </div>
-    ))}
+    <h3 className="font-bold mb-1" style={kop}>Adjust the answers</h3>
+    {vraag}
+    <p className="mb-2">What should VaidyaBot do differently, or know? One subject per note works best.</p>
+    <Textarea rows={4} maxLength={600} value={text} onChange={(e) => setText(e.target.value)} placeholder="For example: in these texts ṛtu also means the days on which conception is possible, not only the menses." />
+    <div className="my-2">
+      <label className="block"><input type="radio" checked={!always} onChange={() => setAlways(false)} /> Only for questions about this subject</label>
+      <label className="block"><input type="radio" checked={always} onChange={() => setAlways(true)} /> For every question (general rule)</label>
+    </div>
+    {props.error && <p style={{ color: "#8a6d1a" }}>{props.error}</p>}
+    <Button size="sm" disabled={busy || !text.trim()} onClick={() => stuur("note_save", { kind: always ? "rule" : "remark", question: props.question, text })}>Save</Button>
   </>);
 }

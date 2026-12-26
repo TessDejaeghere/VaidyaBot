@@ -6,6 +6,7 @@ Alleen online: met het kleine offline zoekmodel (e5) kwamen er te veel titels di
 """
 import json
 import re
+import unicodedata
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote_plus
@@ -51,6 +52,31 @@ def by_ids(ids: list[str]) -> list[dict]:
     file = FOLDER / "items.json"
     known = {r["id"]: r for r in json.loads(file.read_text(encoding="utf-8"))} if ids and file.exists() else {}
     return [known[i] for i in ids if i in known]
+
+
+def _plain(s: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", s.lower()) if not unicodedata.combining(c))
+
+
+@lru_cache(maxsize=1)
+def _catalogue() -> list[tuple[str, dict]]:
+    """(doorzoekbare tekst, werk), de nieuwste eerst."""
+    file = FOLDER / "items.json"
+    items = json.loads(file.read_text(encoding="utf-8")) if file.exists() else []
+    items.sort(key=lambda r: _plain(r["who"]))
+    items.sort(key=lambda r: max(map(int, re.findall(r"\d{4}", r["year"])), default=0), reverse=True)
+    return [(_plain(" ".join([r["citation"], *r["keywords"]])), r) for r in items]
+
+
+def browse(query: str = "", start: int = 0, limit: int = 50) -> dict:
+    """De hele lijst bekijken of doorzoeken; accenten zijn niet nodig en elk woord moet voorkomen."""
+    words = _plain(query).split()
+    found = [r for text, r in _catalogue() if all(w in text for w in words)]
+    rows = []
+    for r in found[start:start + limit]:
+        text, url = link(r)
+        rows.append({"id": r["id"], "citation": (r["citation"].replace(r["url"], "") if r["url"] else r["citation"]).strip(), "link": text, "url": url})
+    return {"rows": rows, "found": len(found), "all": len(_catalogue())}
 
 
 def link(r: dict) -> tuple[str, str]:

@@ -57,7 +57,7 @@ INSTALL_TXT = """VaidyaBot installeren (voor Tess)
 1. Kopieer deze hele map naar de computer, bijvoorbeeld naar C:\\VaidyaBot (niet in OneDrive).
 2. Dubbelklik op Installeer.bat. Op het bureaublad komt een snelkoppeling "VaidyaBot".
 3. Start VaidyaBot met die snelkoppeling. De eerste keer duurt het langer.
-4. VaidyaBot vraagt zelf om de OpenRouter-sleutel. Later wijzigen kan met de knop "OpenRouter key" onder het welkomstbericht.
+4. VaidyaBot vraagt zelf om de OpenRouter-sleutel. Later wijzigen kan met "OpenRouter key" in het menu links.
 
 Stond er al een oudere versie? Neem de gesprekken en verbeteringen over voordat je de nieuwe versie voor het eerst start.
 Open een opdrachtprompt in deze map en typ (met het pad van de oude map):
