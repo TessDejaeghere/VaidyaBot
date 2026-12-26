@@ -1,0 +1,173 @@
+/* Bṛhattrayī huisstijl: kastanjebruin (#6D2B22) + goud (#C9A227) */
+
+/* VaidyaBot-woordmerk (readme én welkomstbericht) */
+img[alt="VaidyaBot"] {
+  display: block !important;
+  margin: 0 auto !important;
+  width: 320px !important;
+  height: 66px !important;
+  object-fit: contain;
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+div.bg-muted:has(> img[alt="VaidyaBot"]) {
+  background: transparent !important;
+  overflow: visible !important;
+}
+div:has(> div.bg-muted > img[alt="VaidyaBot"]) {
+  padding-bottom: 0 !important;
+  width: 320px !important;
+  height: 66px !important;
+}
+div[class*="sm:max-w"]:has(> div > div.bg-muted > img[alt="VaidyaBot"]) {
+  flex: 0 0 320px;
+  width: 320px !important;
+  margin: 0 auto !important;
+}
+
+/* readme-logo: vast 180px-blok links van het citaat (Chainlit wikkelt de
+   afbeelding in een 16:9-placeholder met absolute positionering — die
+   overschrijven we hier) */
+img[alt="VaidyaBot-embleem"] {
+  display: block !important;
+  margin: 0 auto !important;
+  width: 180px !important;
+  height: 180px !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+div.bg-muted:has(> img[alt="VaidyaBot-embleem"]) {
+  background: transparent !important;
+  overflow: visible !important;
+}
+[role="dialog"] div:has(> div.bg-muted > img[alt="VaidyaBot-embleem"]) {
+  padding-bottom: 0 !important;
+  width: 180px !important;
+  height: 180px !important;
+}
+[role="dialog"] div[class*="max-w"]:has(img[alt="VaidyaBot-embleem"]) {
+  flex: 0 0 180px;
+  width: 180px !important;
+  margin: 0 !important;
+}
+
+/* motto/embleem-notitie in de readme: serif, gouden haarlijnen */
+[role="dialog"] blockquote {
+  border-left: none !important;
+  border-top: 1px solid #C9A227;
+  border-bottom: 1px solid #C9A227;
+  text-align: center;
+  font-family: Cambria, Georgia, "Times New Roman", serif;
+  font-style: italic;
+  color: #6D2B22;
+  max-width: 30em;
+  margin: 0.6em auto 1.2em;
+  padding: 0.8em 1.2em;
+  background: transparent;
+  flex: none;
+  height: auto !important;
+}
+
+/* sanskriet-regel groter, bronregel klein en in goud */
+[role="dialog"] blockquote p:first-child {
+  font-size: 1.1em;
+  margin-bottom: 0.5em;
+}
+[role="dialog"] blockquote p:last-child {
+  font-style: normal;
+  font-size: 0.82em;
+  letter-spacing: 0.06em;
+  color: #8a6d1a;
+  margin-top: 0.6em;
+}
+
+/* welkomstbadge: gecentreerd, zonder kader (zonvorm: niet rond afsnijden) */
+img[alt="Suśruta"] {
+  display: block !important;
+  margin: 0 auto 10px !important;
+  width: 150px !important;
+  height: 150px !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+/* grijze afbeeldingscontainer van Chainlit doorzichtig en passend maken */
+div.bg-muted:has(> img[alt="Suśruta"]) {
+  background: transparent !important;
+  width: 150px !important;
+  height: 160px !important;
+  margin: 0 auto !important;
+  overflow: visible !important;
+}
+
+/* buitenste wrappers reserveren hoogte van het originele formaat */
+div:has(> div.bg-muted > img[alt="Suśruta"]),
+div:has(> div > div.bg-muted > img[alt="Suśruta"]) {
+  height: auto !important;
+  max-height: 160px !important;
+  margin: 0 auto !important;
+}
+
+/* avatar zonder knip: het zonnebadge is geen cirkel */
+img[alt^="Avatar"], .message-avatar img {
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+
+/* koppen in antwoorden in kastanjebruin, met serif voor een boekachtig gevoel */
+.markdown-body h1, .markdown-body h2, .markdown-body h3,
+[data-step-type] h1, [data-step-type] h2, [data-step-type] h3 {
+  color: #6D2B22;
+  font-family: Cambria, Georgia, "Times New Roman", serif;
+}
+
+/* bron-chips (inline elementen) als gouden badges */
+.element-link, button[id^="element-"], a[href*="element"] {
+  background: linear-gradient(180deg, #fdf6e3, #f4e6c3);
+  border: 1px solid #C9A227;
+  border-radius: 999px;
+  padding: 1px 10px;
+  color: #6D2B22 !important;
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
+/* horizontale lijn (--- voor de bronnenlijst) in goud */
+.markdown-body hr, [data-step-type] hr {
+  border: none;
+  border-top: 2px solid #C9A227;
+  opacity: 0.6;
+}
+
+/* zijpaneel: crème achtergrond, boekachtige tekst */
+#side-view-content, aside .markdown-body {
+  background: #FBF7EE;
+  font-family: Cambria, Georgia, "Times New Roman", serif;
+  line-height: 1.55;
+}
+
+/* header onderrand in goud */
+#header, header {
+  border-bottom: 2px solid #C9A227;
+}
+
+/* watermerk discreet */
+.watermark { opacity: 0.5; }
+
+/* laadbalk (app/chainlit_app.py: progress) */
+.vb-progress { max-width: 30rem; padding: 4px 0 8px; }
+.vb-label { margin-bottom: 8px; }
+.vb-track { height: 8px; border-radius: 4px; background: rgba(201, 162, 39, .25); overflow: hidden; }
+.vb-fill {
+  height: 100%; border-radius: 4px; width: 10%;
+  background: linear-gradient(90deg, #6D2B22 0%, #6D2B22 40%, #C9A227 50%, #6D2B22 60%, #6D2B22 100%);
+  background-size: 250% 100%; animation: vb-shine 1.8s linear infinite; transition: width .5s ease;
+}
+.vb-15 { width: 15%; } .vb-30 { width: 30%; } .vb-50 { width: 50%; } .vb-65 { width: 65%; } .vb-80 { width: 80%; }
+@keyframes vb-shine { from { background-position: 100% 0; } to { background-position: -150% 0; } }
+@media (prefers-reduced-motion: reduce) { .vb-fill { animation-duration: 6s; } }

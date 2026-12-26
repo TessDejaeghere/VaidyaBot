@@ -1,0 +1,11 @@
+# Wat VaidyaBot nodig heeft; de precieze versies staan in scripts/release_versions.txt (daarmee is getest).
+-c scripts/release_versions.txt
+chainlit
+numpy
+pandas
+openpyxl
+python-docx
+sentence-transformers
+torch
+sqlalchemy
+aiosqlite

@@ -1,0 +1,22 @@
+{
+  "custom_fonts": [],
+  "variables": {
+    "light": {
+      "--primary": "7 53% 28%",
+      "--primary-foreground": "40 47% 94%",
+      "--accent": "46 68% 92%",
+      "--accent-foreground": "7 53% 22%",
+      "--ring": "46 68% 47%",
+      "--background": "40 45% 98%",
+      "--card": "40 45% 99%",
+      "--sidebar-background": "40 40% 96%"
+    },
+    "dark": {
+      "--primary": "46 68% 55%",
+      "--primary-foreground": "7 53% 12%",
+      "--accent": "7 40% 20%",
+      "--accent-foreground": "40 47% 90%",
+      "--ring": "46 68% 47%"
+    }
+  }
+}

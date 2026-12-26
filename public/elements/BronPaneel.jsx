@@ -1,0 +1,151 @@
+import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+
+// Zijpaneel voor één bronpassage, met inline correctie van vertaling/sanskriet
+// en het melden van een foute verwijzing.
+export default function BronPaneel() {
+  const [editField, setEditField] = useState(null); // "nl" | "en" (vertaling) | "text_iast" | "melding"
+  const [text, setText] = useState("");
+  const [saved, setSaved] = useState(null);
+  const [fb, setFb] = useState(null); // true | false | null
+  const [open, setOpen] = useState({}); // opengeklapte commentaren
+  const [bewerkt, setBewerkt] = useState({}); // net opgeslagen tekst
+  const nu = { ...props, ...bewerkt };
+  const NAAM = { nl: "translation", en: "translation", text_iast: "Sanskrit", melding: "report" };
+
+  const geefFeedback = async (relevant) => {
+    await callAction({
+      name: "save_feedback",
+      payload: { id: props.id, query: props.query || "", relevant,
+                 conf: props.conf, rank: props.rank },
+    });
+    setFb(relevant);
+  };
+
+  const startEdit = (field) => {
+    setEditField(field);
+    setText(field === props.lang ? (nu.translation || "")
+          : field === "text_iast" ? nu.sanskrit : "");
+  };
+
+  const save = async () => {
+    if (!text.trim()) return;
+    await callAction({
+      name: "save_correction",
+      payload: { id: props.id, field: editField, text: text.trim() },
+    });
+    const next = {};
+    if (editField === props.lang) next.translation = text.trim();
+    if (editField === "text_iast") next.sanskrit = text.trim();
+    next.corrected = [...new Set([...(nu.corrected || []), editField === "melding" ? "reference (reported)" : NAAM[editField]])];
+    setBewerkt((b) => ({ ...b, ...next })); // niet via updateElement: dat sluit het zijpaneel
+    setSaved(editField);
+    setEditField(null);
+  };
+
+  const blok = (kop, inhoud, veld) => (
+    <div className="mb-3">
+      <div className="flex items-center justify-between">
+        <span className="font-semibold text-sm" style={{ color: "#6D2B22" }}>{kop}</span>
+        {veld && editField !== veld && (
+          <Button variant="ghost" size="sm" onClick={() => startEdit(veld)}>✏️ edit</Button>
+        )}
+      </div>
+      {veld && editField === veld ? (
+        <div>
+          <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={5}
+            placeholder={veld === "melding" ? "Describe what is wrong with the reference…" : ""} />
+          <div className="flex gap-2 mt-1">
+            <Button size="sm" onClick={save}>Save</Button>
+            <Button size="sm" variant="outline" onClick={() => setEditField(null)}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        inhoud && <p className="text-sm whitespace-pre-wrap" style={{ fontFamily: "Cambria, Georgia, serif" }}>{inhoud}</p>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="p-1">
+      <h3 className="font-bold" style={{ color: "#6D2B22" }}>{props.label}</h3>
+      <p className="text-xs italic mb-2">
+        {props.title}{props.carriedOver ? ` — ${props.carriedOver}` : ""}
+        {(nu.corrected || []).length > 0 && (
+          <span style={{ color: "#8a6d1a" }}> · ✏️ corrected by you: {nu.corrected.join(", ")}</span>
+        )}
+      </p>
+
+      <div className="flex items-center gap-2 mb-3 text-sm">
+        <span className="opacity-80">Relevant to your question?</span>
+        <Button variant={fb === true ? "default" : "outline"} size="sm"
+          onClick={() => geefFeedback(true)}>👍</Button>
+        <Button variant={fb === false ? "default" : "outline"} size="sm"
+          onClick={() => geefFeedback(false)}>👎</Button>
+        {fb !== null && <span className="text-xs" style={{ color: "#2c6e2f" }}>✓ saved</span>}
+      </div>
+
+      {blok("Sanskrit (IAST)", nu.sanskrit, "text_iast")}
+      {blok(props.lang === "en" || !nu.translation || (nu.corrected || []).includes("translation") ? "Proposed translation" : "Proposed translation (Dutch)",
+            nu.translation || "(no translation available yet)", props.lang)}
+      {props.check && (
+        <p className="text-xs mb-3" style={{ color: "#8a6d1a" }}>⚠ The automatic check marked this translation as doubtful. Please compare it with the Sanskrit.</p>
+      )}
+      {props.inserted && (
+        <p className="text-xs mb-3" style={{ color: "#8a6d1a" }}>This edition includes here a passage that also occurs in the Aṣṭāṅgasaṅgraha.</p>
+      )}
+      {props.intro && blok("Introduced by the commentator", props.intro, null)}
+      {props.variants && blok("Variants (ed.)", props.variants, null)}
+
+      {(props.related || []).length > 0 && (
+        <div className="mb-3">
+          <span className="font-semibold text-sm" style={{ color: "#6D2B22" }}>
+            {props.isCommentary ? "The verse itself" : "Commentaries on this verse"}
+          </span>
+          {props.related.map((c) => (
+            <div key={c.id} className="mt-1">
+              <Button variant="outline" size="sm" onClick={() => setOpen((o) => ({ ...o, [c.id]: !o[c.id] }))}>
+                {open[c.id] ? "▾" : "▸"} {c.who} ({c.ref})
+              </Button>
+              {open[c.id] && (
+                <div className="mt-1 pl-3 text-sm whitespace-pre-wrap" style={{ fontFamily: "Cambria, Georgia, serif", borderLeft: "2px solid #C9A227" }}>
+                  <p className="mb-2">{c.sanskrit}</p>
+                  <p>{c.translation || "(no translation available yet)"}</p>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="mb-3">
+        {editField === "melding" ? (
+          blok("Report a wrong reference", "", "melding")
+        ) : (
+          <Button variant="outline" size="sm" onClick={() => startEdit("melding")}>
+            🚩 reference is wrong
+          </Button>
+        )}
+      </div>
+
+      {props.canCompare && (
+        <div className="mb-3">
+          <Button variant="outline" size="sm"
+            onClick={() => callAction({ name: "compare_source", payload: { id: props.id } })}>
+            🔍 Compare versions
+          </Button>
+        </div>
+      )}
+
+      <div className="flex gap-3 text-sm mb-2">
+        {props.pdfLink && <a href={props.pdfLink} target="_blank" rel="noreferrer">📖 edition PDF p. {props.pdfPage}</a>}
+        {props.webLink && <a href={props.webLink} target="_blank" rel="noreferrer">🌐 read online (eSuśruta)</a>}
+      </div>
+
+      {saved && <p className="text-xs" style={{ color: "#2c6e2f" }}>{saved === "melding" ? "✓ Your report has been saved for the administrator."
+        : `✓ Your ${NAAM[saved]} has been saved and is shown from now on.`}</p>}
+      <p className="text-xs italic mt-2 opacity-70">Edition: {props.edition}</p>
+    </div>
+  );
+}

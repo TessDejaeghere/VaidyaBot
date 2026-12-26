@@ -1,0 +1,13 @@
+openrouter_key.txt
+.env
+*.db
+__pycache__/
+/data/
+/models/
+/local_llm/
+/python/
+/.venv/
+/dist/
+/_backup/
+/.files/
+*.log
