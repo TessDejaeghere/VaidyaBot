@@ -2,6 +2,10 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
+// *raktapitta* -> cursief
+const cursief = (t) => typeof t !== "string" ? t
+  : t.split(/\*([^*\n]+)\*/).map((deel, i) => (i % 2 ? <em key={i}>{deel}</em> : deel));
+
 // Zijpaneel voor één bronpassage, met inline correctie van vertaling/sanskriet
 // en het melden van een foute verwijzing.
 export default function BronPaneel() {
@@ -10,6 +14,7 @@ export default function BronPaneel() {
   const [saved, setSaved] = useState(null);
   const [fb, setFb] = useState(null); // true | false | null
   const [open, setOpen] = useState({}); // opengeklapte commentaren
+  const [woorden, setWoorden] = useState(false); // woordontleding opengeklapt
   const [bewerkt, setBewerkt] = useState({}); // net opgeslagen tekst
   const nu = { ...props, ...bewerkt };
   const NAAM = { nl: "translation", en: "translation", text_iast: "Sanskrit", melding: "report" };
@@ -62,7 +67,7 @@ export default function BronPaneel() {
           </div>
         </div>
       ) : (
-        inhoud && <p className="text-sm whitespace-pre-wrap" style={{ fontFamily: "Cambria, Georgia, serif" }}>{inhoud}</p>
+        inhoud && <p className="text-sm whitespace-pre-wrap" style={{ fontFamily: "Cambria, Georgia, serif" }}>{cursief(inhoud)}</p>
       )}
     </div>
   );
@@ -92,6 +97,50 @@ export default function BronPaneel() {
       {props.check && (
         <p className="text-xs mb-3" style={{ color: "#8a6d1a" }}>⚠ The automatic check marked this translation as doubtful. Please compare it with the Sanskrit.</p>
       )}
+      {(props.division || []).length > 0 && !bewerkt.translation && !bewerkt.sanskrit && (
+        <div className="mb-3">
+          <span className="font-semibold text-sm" style={{ color: "#6D2B22" }}>Which part belongs to which verse</span>
+          <p className="text-xs italic opacity-80">In this edition the verse number falls in the middle of the text. Divided by machine, not yet checked.</p>
+          {props.division.map((d, i) => (
+            <div key={i} className="mt-2 text-sm" style={{ borderLeft: "2px solid #C9A227", paddingLeft: "0.75rem" }}>
+              <p className="text-xs font-semibold">{d.what}</p>
+              <p style={{ fontFamily: "Cambria, Georgia, serif" }}>{d.sanskrit}</p>
+              <p style={{ fontFamily: "Cambria, Georgia, serif" }}>{cursief(d.translation)}</p>
+            </div>
+          ))}
+        </div>
+      )}
+      {(props.words || []).length > 0 && !bewerkt.sanskrit && (
+        <div className="mb-3">
+          <Button variant="outline" size="sm" onClick={() => setWoorden(!woorden)}>
+            {woorden ? "▾" : "▸"} Word by word
+          </Button>
+          {woorden && (
+            <div className="mt-1">
+              <p className="text-xs italic opacity-80">Made by machine (Dharmamitra) and not checked; mistakes are possible. "–" means that the model gave only the dictionary form.</p>
+              {props.words.map((deel, i) => (
+                <div key={i} className="mt-2">
+                  <p className="text-sm font-semibold" style={{ fontFamily: "Cambria, Georgia, serif" }}>{deel.line}</p>
+                  <table className="w-full text-sm">
+                    <thead><tr className="text-xs text-left opacity-80">
+                      <th className="pr-2 font-normal">In the text</th><th className="pr-2 font-normal">Dictionary form</th><th className="font-normal">Grammar</th>
+                    </tr></thead>
+                    <tbody>
+                      {deel.words.map((w, j) => (
+                        <tr key={j} style={{ borderTop: "1px solid #C9A22755" }}>
+                          <td className="pr-2 align-top">{w.form || "–"}</td>
+                          <td className="pr-2 align-top italic">{w.lemma}</td>
+                          <td className="align-top text-xs">{w.grammar}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {props.inserted && (
         <p className="text-xs mb-3" style={{ color: "#8a6d1a" }}>This edition includes here a passage that also occurs in the Aṣṭāṅgasaṅgraha.</p>
       )}
@@ -111,7 +160,7 @@ export default function BronPaneel() {
               {open[c.id] && (
                 <div className="mt-1 pl-3 text-sm whitespace-pre-wrap" style={{ fontFamily: "Cambria, Georgia, serif", borderLeft: "2px solid #C9A227" }}>
                   <p className="mb-2">{c.sanskrit}</p>
-                  <p>{c.translation || "(no translation available yet)"}</p>
+                  <p>{cursief(c.translation) || "(no translation available yet)"}</p>
                 </div>
               )}
             </div>

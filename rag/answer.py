@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 
 from . import followup, local_llm
+from .halves import split_translation, split_verse
 from .hints import hints
 from .openrouter import chat
 from .search import Searcher, fold
@@ -38,11 +39,7 @@ question or the passages. Give Sanskrit terms in IAST.
 9. "The three compendia" are the Carakasaṃhitā, the Suśrutasaṃhitā and the Aṣṭāṅgahṛdaya. When works are compared, treat \
 each of them, say what each root text states, and do not present a commentator's view as the root text's.
 10. Do not equate an ancient condition with a modern diagnosis (such as syphilis): at most say it may correspond to it.
-11. In some verses the Sanskrit is marked (A) and (B). (A) is the last half of a sentence that began in the preceding verse and belongs to the \
-subject of that verse; (B) begins a new statement, which is often completed only in (A) of the following verse: the name of a condition, for example, \
-may stand there. The translation wrongly runs them together. Never apply what (A) says to the subject of (B): \
-if the preceding verse is not among the passages, leave (A) out. The marks are for you only: never write "(A)", "(B)" or anything about how a \
-translation is divided in your answer.
+11. Consecutive verses can treat different conditions. Do not apply the treatment in one verse to the condition in the next unless the text says so.
 
 TERMINOLOGY, set by the researcher. This is about wording and interpretation; it is not a source and needs no citation. \
 Many of the translations do not follow it yet: then use the researcher's term yourself, without commenting on the translation. Also inside quotations: put the researcher's term \
@@ -94,24 +91,39 @@ def origin_note(r: dict) -> str:
     return r.get("note") or ""
 
 
-def _halves(r: dict) -> str:
-    """De eTexts zetten het slot van het vorige vers vaak vooraan, gesloten met |21| midden in vers 21; dat markeren we voor het model."""
-    m = None if r["is_commentary"] else re.match(r"(.{12,}?\S)\s*\|?\s*\|\s*(\d+)\s*\|\s*(?!\|)\|?\s*(\S.{12,})", r["text_iast"], flags=re.S)
-    if not m or m[2] != re.sub(r"~\d+$", "", str(r["passage"])):
-        return r["text_iast"]
-    return f"(A) {m[1]} | (B) {m[3].lstrip('| ')}"
+def _whole_verse(r: dict, after: dict | None) -> dict | None:
+    """De eTexts zetten het slot van een vers vaak bij het volgende nummer (zie halves.py). Hier maken we de zinnen weer heel: het vers
+    zonder het slot van het vorige, met zijn eigen slot erbij. Het vorige vers leest het model ook (zie neighbours), met dat slot."""
+    own, tail = split_verse(r), split_verse(after) if after else None
+    own_en = split_translation(r) if own else ("", r.get("en") or "")
+    tail_en = split_translation(after) if tail else None
+    if not own and not tail or own and not own_en or not own_en[1]:
+        return None  # niets aan de hand, of de vertaling is niet gesplitst
+    out = {"sanskrit": own[1] if own else r["text_iast"], "translation": own_en[1]}
+    if tail and tail_en:
+        out["sanskrit"] += f" {tail[0]}"
+        out["translation"] += f" {tail_en[0]}"
+    return out
+
+
+OLD_TERM = re.compile(r"\b(neuter|eunuch|hermaphrodite)(s?)\b(?! (?:gender|form|noun|word|ending))( (?:being|person|child|embryo|fetus|offspring)s?\b)?", re.I)
+
+
+def _researchers_term(text: str, sanskrit: str) -> str:
+    """De term van de onderzoeker in wat het model leest, tussen haken zoals in een aangepast citaat. De vertaling zelf blijft zoals ze is."""
+    if not re.search("napuṃs|ṣaṇḍ|klīb|klaib|tṛtīyā", sanskrit):
+        return text
+    return OLD_TERM.sub(lambda m: f"[third-gender]{m[3]}" if m[3] else f"[third-gender person{m[2]}]", text)
 
 
 def _context_block(i: int, r: dict) -> str:
     text, lang = translation(r)
-    sanskrit, caution = _halves(r), ""
-    if sanskrit != r["text_iast"]:
-        before = f' — "{r["before"]}" —' if r.get("before") else ""
-        caution = (f"; CAUTION: its first part renders (A), the END OF THE PRECEDING VERSE{before} so it says nothing about the condition in the rest; "
-                   "its last part renders (B), which may continue in the next verse")
-    tr = f"\nTranslation ({'English' if lang == 'en' else 'Dutch'}, proposed{caution}): {text}" if text else ""
     beside = f", {r['beside']}" if r.get("beside") else ""
-    return f"[#{i}] {citation(r)} ({kind(r)}{beside})\nSanskrit: {sanskrit}{tr}"
+    head = f"[#{i}] {citation(r)} ({kind(r)}{beside})"
+    if whole := r.get("whole"):
+        return f"{head}\nSanskrit: {whole['sanskrit']}\nTranslation (English, proposed): {_researchers_term(whole['translation'], whole['sanskrit'])}"
+    tr = f"\nTranslation ({'English' if lang == 'en' else 'Dutch'}, proposed): {_researchers_term(text, r['text_iast'])}" if text else ""
+    return f"{head}\nSanskrit: {r['text_iast']}{tr}"
 
 
 def _short_block(i: int, r: dict) -> str:
@@ -209,8 +221,7 @@ def answer(query: str, searcher: Searcher, k: int = 8,
     read = sources[:LOCAL_SOURCES] if local else sources
     if not local:
         for r in read:
-            if _halves(r) != r["text_iast"]:
-                r["before"] = next((translation(x)[0] for where, x in searcher.neighbours(r) if where == "before" and translation(x)[0]), "")[:400]
+            r["whole"] = _whole_verse(r, dict(searcher.neighbours(r)).get("after"))
     context = "\n\n".join((_short_block if local else _context_block)(i, r) for i, r in enumerate(read, 1))
     messages = [{"role": "system", "content": SYSTEM_LOCAL if local else SYSTEM},
                 {"role": "user", "content": f"SOURCE PASSAGES:\n\n{context}\n\n"

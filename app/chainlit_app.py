@@ -16,6 +16,8 @@ from chainlit.server import app as web
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from rag import compare, local_llm, paths, update  # noqa: E402
+from rag.grammar import analysis
+from rag.halves import split_translation, split_verse
 from rag.answer import LOCAL_MODEL, answer, citation, origin_note, export_rows, kind, translation  # noqa: E402
 from rag.corrections import FIELDS, apply_to_record, save_correction  # noqa: E402
 from rag.feedback import save_feedback  # noqa: E402
@@ -435,6 +437,21 @@ def _related(r: dict) -> list[dict]:
     return out
 
 
+def _division(r: dict) -> list[dict]:
+    """Voor het bronpaneel: welk deel van tekst en vertaling bij welk vers hoort, als de nummering midden in een zin valt."""
+    near = dict(get_searcher().neighbours(r))
+    own, own_en = split_verse(r), split_translation(r)
+    out = []
+    if own and own_en:
+        out = [{"what": "End of the preceding verse", "sanskrit": own[0], "translation": own_en[0]},
+               {"what": "This verse", "sanskrit": own[1], "translation": own_en[1]}]
+    after = near.get("after")
+    if after and (tail := split_verse(after)) and (tail_en := split_translation(after)):
+        out.append({"what": f"Last part of this verse, printed at the start of {after['chapter_n']}.{after['passage']}",
+                    "sanskrit": tail[0], "translation": tail_en[0]})
+    return out
+
+
 def _panel_props(r: dict) -> dict:
     text, lang = translation(r)
     return {
@@ -458,6 +475,8 @@ def _panel_props(r: dict) -> dict:
         "isCommentary": r["is_commentary"],
         "related": _related(r),
         "canCompare": compare.has_pair(r["id"]),
+        "division": _division(r),
+        "words": analysis(r["id"], r["text_iast"]),
     }
 
 
