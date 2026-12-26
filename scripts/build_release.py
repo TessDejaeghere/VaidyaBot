@@ -123,6 +123,7 @@ def main() -> None:
     for f in COPY_FILES:
         (dest / f).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / f, dest / f)
+    shutil.copy2(ROOT / "docs" / "User_Guide_VaidyaBot_EN.pdf", dest / "VaidyaBot User Guide.pdf")
     if found := [p for p in PERSONAL if (dest / p).exists()]:
         sys.exit(f"STOP: persoonlijke gegevens in het pakket: {', '.join(found)}. "
                  "Bouw in een nieuwe map (--dest) of haal ze eerst weg.")
