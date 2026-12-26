@@ -10,7 +10,8 @@ import numpy as np
 
 from .corrections import apply_to_record, load_corrections
 from .feedback import load_feedback, load_query_vecs, save_query_vecs
-from .lexicon_extra import base_list, glossary, load_changes
+from .lexicon_extra import base_list, glossary, iast, load_changes
+from .works import COMMENTATOR_NAMES, NAMES
 
 ROOT = Path(__file__).resolve().parent.parent
 INDEX = ROOT / "data" / "index_etexts"
@@ -75,6 +76,15 @@ def loose(s: str) -> str:
     for a, b in (("sh", "s"), ("ch", "c"), ("ri", "r"), ("ee", "i"), ("oo", "u"), ("w", "v")):
         s = s.replace(a, b)
     return re.sub(r"[^a-z]", "", s)
+
+
+# Engelse woorden die toevallig ook als letterreeks in het Sanskriet staan (geteld over de woorden van de vertalingen)
+ENGLISH = set("""acidity again alkali anger animal ankle ankles apart arise arisen arises arose aside buddhism buddhist cakes canal cases
+cavity cures dates enema grant grasp habit hairy human organ latin later limit linen lines listen lives makes mango mantra mantras marks named
+names nasal nature navel north paste range rapid recite rises rites river saliva scanty sesame seven sides since sites small snake snakes
+state steps strain strike study taken takes taste tastes there thigh times timing travel under until urges urine valid vital""".split())
+NOT_A_TOPIC = "|".join([COMMENTATOR_NAMES, *NAMES.values()])  # de naam van een werk of commentator zegt niet waarover de vraag gaat
+RARE = 60  # een woord in meer passages is niet zeldzaam: dat vindt de gewone zoekfunctie wel
 
 
 def similarity(matrix: np.ndarray, qv: np.ndarray, block: int = 4096) -> np.ndarray:
@@ -217,6 +227,61 @@ class Searcher:
                 if len(out) == limit:
                     break
         return out
+
+    def _plain_english(self) -> str:
+        """De vertalingen zonder hun cursieve Sanskriettermen, om Engelse woorden te herkennen."""
+        if not hasattr(self, "_english"):
+            self._english = re.sub(r"\*[^*]*\*", " ", " ".join(t.get("en") or "" for t in self.translations.values())).lower()
+        return self._english
+
+    def _containing(self, word: str) -> set[int]:
+        """Passages waar het woord letterlijk in staat, met de spellingen die een lezer ervoor gebruikt (yonivyapad, garbhasrava, krichchhra)."""
+        plain = word
+        for a, b in (("chchh", "cch"), ("sh", "s"), ("chh", "ch"), ("ee", "i"), ("oo", "u"), ("w", "v")):
+            plain = plain.replace(a, b)
+        simple = re.sub(r"(?<!c)ch", "c", plain)  # niet in "cch": gacchati
+        tries = [[word]]
+        if self._plain_english().count(word) < 3:  # "stops" is geen andere spelling van een Sanskrietwoord
+            tries += [[plain], [simple], [simple.replace("ri", "r")], [simple[:-1]] if len(simple) > 6 else []]
+        for forms in tries:
+            forms = {f for w in forms for f in (w, w[:-1] + {"d": "t", "t": "d"}.get(w[-1], w[-1]))}
+            hits = {r[0] for f in forms for r in self.con.execute(
+                "SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ?", (f'"{f}"',))}
+            if hits:
+                return hits
+        return set()
+
+    def literal(self, query: str, works: list[str] | None = None, commentators: list[str] | None = None,
+                first: list[str] | None = None, backend: str | None = None) -> list[dict]:
+        """Passages met een zeldzaam Sanskrietwoord uit de vraag, hoogstens vier. In de gewone zoeklijsten verdrinkt zo'n woord tussen de rest
+        van de vraag (phalinī, Su. Utt. 38.18). first: commentaren die voorgaan, omdat de vraag hun commentator noemt."""
+        mask, found = self._mask(works, commentators), []
+        words = [w for w in re.findall(r"[a-z]{5,}", fold(query)) if not re.search(NOT_A_TOPIC, w)]
+        words += [fold(iast()[t]) for t in iast() if len(loose(t)) >= 6 and re.search(rf"\b{re.escape(fold(t))}\b", fold(query))]
+        for w in dict.fromkeys(words):
+            hits = self._containing(w) if w not in ENGLISH else set()
+            if 0 < len(hits) <= RARE and (hits := [i for i in hits if mask[i]]):
+                found.append(hits)
+        if not found:
+            return []
+        backend = backend or self.backend
+        qv = self._query_vec(query, backend)
+        _, emb, emb_tr = self._space(backend)
+        every = sorted({i for hits in found for i in hits})
+        close = dict(zip(every, np.max([m[every] @ qv for m in (emb, emb_tr) if m is not None], axis=0)))
+        ranked = [sorted(hits, key=lambda i: (self._commentators[i] in (first or []), close[i]), reverse=True)
+                  for hits in sorted(found, key=len)]
+        if len(ranked) == 1 and not first:  # een woord kan per werk iets anders betekenen: eerst de beste plaats van elk werk
+            seen: dict[str, int] = {}
+            turn = {i: seen.__setitem__(w := self._works[i], seen.get(w, 0) + 1) or seen[w] for i in ranked[0]}
+            ranked[0].sort(key=turn.get)
+        each = 4 if len(ranked) == 1 else 2
+        rows = [i for hits in ranked for i in hits[:each]]
+        if first:  # bij de uitleg van een commentator hoort het vers zelf
+            verse = [i for i in ranked[0] if not self._commentators[i]]
+            rows = rows[:2] + verse[:1] + rows[2:]
+        rows = list(dict.fromkeys(rows))[:4]
+        return [{**self._record(i), "confidence": None, "expansions": [], "feedback": None} for i in rows]
 
     def dense(self, query: str, limit: int, qv: np.ndarray | None = None, backend: str | None = None,
               mask: np.ndarray | None = None) -> list[list[tuple[int, float]]]:

@@ -198,7 +198,7 @@
     "navigation": {
         "header": {
             "chat": "Chat",
-            "readme": "Readme",
+            "readme": "About the texts",
             "theme": {
                 "light": "Light Theme",
                 "dark": "Dark Theme",
@@ -209,7 +209,7 @@
             "button": "New Chat",
             "dialog": {
                 "title": "Create New Chat",
-                "description": "This will clear your current chat history. Are you sure you want to continue?",
+                "description": "Your current conversation is kept. You find it in the list on the left.",
                 "tooltip": "New Chat"
             }
         },

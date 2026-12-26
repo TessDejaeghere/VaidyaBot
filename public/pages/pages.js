@@ -38,7 +38,7 @@ const waiting = (title, text = "Loading…") => draw(h("h1", title), h("p.small"
 
 // -- glossarium ----------------------------------------------------------------
 const flat = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/sh/g, "s").replace(/ch/g, "c").replace(/ri/g, "r").replace(/[^a-z0-9]+/g, " ");
-const loose = (s) => flat(s).replace(/ /g, "");
+const loose = (s) => flat(s).replace(/ /g, "").replace(/d$/, "t"); // yonivyāpad = yonivyāpat
 
 function glossary() {
   const TAG = { own: "added by you", changed: "changed by you", hidden: "deleted" };
@@ -79,12 +79,14 @@ function glossary() {
     const sets = { all: rows.filter((r) => r.status !== "hidden"), mine: rows.filter((r) => ["own", "changed"].includes(r.status)), deleted: rows.filter((r) => r.status === "hidden") };
     if (filter === "deleted" && !sets.deleted.length) filter = "all";
     const q = flat(search.value).trim(), ql = loose(search.value);
-    const seen = q ? sets[filter].filter((r) => loose([r.term, ...r.variants].join(" ")).includes(ql) || flat(r.description).includes(q)) : sets[filter];
+    const named = (r) => [r.term, r.iast || "", ...r.variants].some((v) => loose(v).includes(ql));
+    const hits = q ? sets[filter].filter((r) => named(r) || flat(r.description).includes(q)) : sets[filter];
+    const seen = q ? [...hits.filter(named), ...hits.filter((r) => !named(r))] : hits; // eerst de term zelf, dan wie hem in de uitleg heeft
     filters.replaceChildren(...[["all", "All terms"], ["mine", "My changes"], ["deleted", "Deleted"]].filter(([k]) => k !== "deleted" || sets.deleted.length)
       .map(([k, label]) => button(`${label} (${sets[k].length})`, () => { filter = k; form = null; fill(); }, { "aria-pressed": String(filter === k) })));
     newForm.replaceChildren(...(form && !form.id ? [editor()] : []));
     list.replaceChildren(...(seen.length ? seen.map((r) => form?.id === r.id ? editor() : h("div.item",
-      h("div.head", h("p", h("span.term", r.term), TAG[r.status] && h("span.tag", TAG[r.status])),
+      h("div.head", h("p", h("span.term", r.term), r.iast && r.iast !== r.term.toLowerCase() && h("em.iast", r.iast), TAG[r.status] && h("span.tag", TAG[r.status])),
         h("div.tools",
           r.status !== "hidden" && plain("✏️", () => open(r), { title: "Edit", "aria-label": `Edit ${r.term}` }),
           ["hidden", "changed"].includes(r.status) && plain("↩️", () => send({ do: "restore", id: r.id }, `“${r.id}” is back as it was in the original list.`),

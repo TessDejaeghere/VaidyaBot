@@ -294,18 +294,35 @@ async def _hide_when_loaded(msg: cl.Message) -> None:
     await msg.remove()
 
 
+SETTINGS = paths.USER_DATA / "settings.json"
+
+
+def _saved_settings() -> dict:
+    """De laatst gekozen instellingen, zodat ze ook in een nieuw gesprek gelden. In de online demo deelt iedereen één map: daar niet."""
+    try:
+        return {} if DEMO_PASSWORD else json.loads(SETTINGS.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 async def _send_settings() -> None:
+    old = _saved_settings()
+
+    def place(options, value) -> int:
+        return list(options).index(value) if value in options else 0
+
     settings = await cl.ChatSettings([
-        cl.input_widget.Select(id="boek", label="Search in", values=list(BOOKS), initial_index=0),
-        cl.input_widget.Select(id="model", label="Language model", values=list(models()), initial_index=0,
+        cl.input_widget.Select(id="boek", label="Search in", values=list(BOOKS), initial_index=place(BOOKS, old.get("boek"))),
+        cl.input_widget.Select(id="model", label="Language model", values=list(models()), initial_index=place(models(), old.get("model")),
                                description="Online models are more accurate. The open-source model works without internet and "
                                            "without cost, but is slower and makes more mistakes." if local_llm.available() else None),
-        cl.input_widget.MultiSelect(id="commentatoren", label="Commentators to search as well", initial=[],
+        cl.input_widget.MultiSelect(id="commentatoren", label="Commentators to search as well",
+                                    initial=[c for c in old.get("commentatoren") or [] if c in COMMENTATORS],
                                     items={commentator_label(key): key for key in COMMENTATORS},
-                                    description="Choose none to search the root texts only. The commentaries on a verse "
-                                                "can always be opened from the source panel."),
-        cl.input_widget.Slider(id="bronnen", label="Number of sources", initial=8, min=3, max=15, step=1),
-        cl.input_widget.Switch(id="literatuur", label="Suggest further reading", initial=True,
+                                    description="Choose none to search the root texts only. A commentator you name in your question "
+                                                "is always searched, and the commentaries on a verse can be opened from the source panel."),
+        cl.input_widget.Slider(id="bronnen", label="Number of sources", initial=min(max(int(old.get("bronnen") or 8), 3), 15), min=3, max=15, step=1),
+        cl.input_widget.Switch(id="literatuur", label="Suggest further reading", initial=bool(old.get("literatuur", True)),
                                description="Scholarly literature on the subject of your question, below the answer. Online models only."),
     ]).send()
     cl.user_session.set("settings", settings)
@@ -339,7 +356,7 @@ async def start() -> None:
         "\n\nIn the menu on the left you find the glossary, your notes"
         + ("" if DEMO_PASSWORD else ", the articles") + (" and the comparison of text versions" if compare.available() else "")
         + ". Your conversation stays open while you look at them."
-        "\n\nIn the settings (the gear icon in the message box) you choose which works and **which commentators** to search"
+        "\n\nIn the settings (the gear in the message box) you choose which works and **which commentators** to search"
         + (", and whether to use an online model or an open-source model on this computer." if local_llm.available() else "."),
     ).send()
     if not DEMO_PASSWORD and not openrouter.has_key():
@@ -356,7 +373,7 @@ async def on_resume(thread) -> None:
         meta = step.get("metadata") or {}
         turn = (json.loads(meta) if isinstance(meta, str) else meta).get("turn")
         if turn:
-            history.append({**turn, "answer": (step.get("output") or "").split(SCHOLARS)[0].split(READING)[0].split(FOOTER)[0].split(NOTES_READ)[0]})
+            history.append({**turn, "answer": _without_links(step.get("output") or "").split(SCHOLARS)[0].split(READING)[0].split(FOOTER)[0].split(NOTES_READ)[0]})
             last = step
     cl.user_session.set("history", history)
     cl.user_session.set("last_sources", None)
@@ -376,7 +393,7 @@ async def _restore_sources(turn: dict, message_id: str) -> None:
         return  # nummering zou niet kloppen, of er is intussen al een nieuw antwoord
     _remember(sources, turn["answer"], turn["question"], turn["model"])
     cl.user_session.set("last_reading", literature.by_ids(turn.get("reading") or []))
-    actions = _source_actions(sources)
+    actions = _source_actions(sources, turn["question"])
     if (said := turn.get("scholars")) and not DEMO_PASSWORD:
         used = await asyncio.to_thread(articles.by_refs, said["refs"])
         cl.user_session.set("last_scholars", {"text": said["text"], "used": used} if all(used) else None)
@@ -391,18 +408,30 @@ def _remember(sources: list[dict], answer_text: str, question: str, model_label:
         cl.user_session.set(key, value)
 
 
+SOURCE_LINK = "#vb-source-"  # public/nav.js opent dan de bron met dat nummer onder hetzelfde antwoord
+
+
+def _with_links(text: str) -> str:
+    """[#2] en [#2, #5] in het antwoord worden aanklikbaar."""
+    return re.sub(r"\[#[^\]]*\](?!\()", lambda m: re.sub(r"#(\d+)", rf"[#\1]({SOURCE_LINK}\1)", m[0].replace("[", "\\[").replace("]", "\\]")), text)
+
+
+def _without_links(text: str) -> str:
+    return re.sub(rf"\[#(\d+)\]\({SOURCE_LINK}\d+\)", r"#\1", text).replace("\\[#", "[#").replace("\\]", "]")
+
+
 FOOTER = "\n\n---\n**Sources**: "
 NOTES_READ = "\n\n📝 *Your notes read with this question:*"
 SCHOLARS = "\n\n---\n**What scholars say**: "
 READING = "\n\n---\n**Further reading**: "
 
 
-def _source_actions(sources: list[dict]) -> list[cl.Action]:
+def _source_actions(sources: list[dict], question: str) -> list[cl.Action]:
     actions = []
     for i, r in enumerate(sources, 1):
-        mark = "✓" if r.get("cited") else "·"
-        actions.append(cl.Action(name="open_source", payload={"i": i}, label=(
-            f"[#{i}] {mark} {short_name(r['work'], r['commentator'])}, {r['section']} {r['chapter_n']}.{r['passage']}{f' ({c})' if (c := origin_note(r)) else ''}")))
+        mark = " ✓" if r.get("cited") else ""
+        actions.append(cl.Action(name="open_source", payload={"i": i, "id": r["id"], "question": question}, label=(
+            f"[#{i}]{mark} {short_name(r['work'], r['commentator'])}, {r['section']} {r['chapter_n']}.{r['passage']}{f' ({c})' if (c := origin_note(r)) else ''}")))
     if sources:
         actions.append(cl.Action(name="add_note", payload={"mode": "passage"}, label="➕ A passage is missing"))
         actions.append(cl.Action(name="add_note", payload={"mode": "remark"}, label="✏️ Adjust this answer"))
@@ -450,6 +479,11 @@ async def _add_reading(msg: cl.Message, question: str) -> None:
 @cl.on_settings_update
 async def on_settings(settings: dict) -> None:
     cl.user_session.set("settings", settings)
+    if not DEMO_PASSWORD:
+        try:
+            SETTINGS.write_text(json.dumps(settings, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            cl.logger.exception("instellingen niet bewaard")  # ze gelden dan enkel in dit gesprek
 
 
 def _source_label(r: dict) -> str:
@@ -565,11 +599,13 @@ async def on_export_report(action: cl.Action) -> None:
 async def on_open_source(action: cl.Action) -> None:
     sources = cl.user_session.get("last_sources") or []
     i = action.payload["i"]
-    if not (1 <= i <= len(sources)):
+    r = next((x for x in sources if x["id"] == action.payload.get("id")), None)
+    if not r:  # een knop onder een eerder antwoord
+        r = await asyncio.to_thread(lambda: get_searcher().by_id(action.payload.get("id") or ""))
+    if not r:
         return
-    r = sources[i - 1]
     props = _panel_props(r)
-    props["query"] = cl.user_session.get("last_query") or ""
+    props["query"] = action.payload.get("question") or cl.user_session.get("last_query") or ""
     props["rank"] = i
     props["conf"] = r.get("confidence")
     panel = cl.CustomElement(name="BronPaneel", props=props, display="inline")
@@ -834,11 +870,16 @@ async def main(message: cl.Message) -> None:
 
     understood = f"*Follow-up question, understood as: {question}*\n\n" if history and question != query else ""
     used = "".join(f"\n- {n['text']}" for n in result.get("remarks") or [])
-    msg.content = understood + result["answer"] + (NOTES_READ + f"\n{used}" if used else "") + (
-        FOOTER + "click a button below to read the passage and, if needed, correct the translation or the Sanskrit."
+    named = [name_of(c) for c in result.get("commentators") or [] if c not in commentators]
+    also = ("*Also searched, because your question asks for it: " + ("all commentaries" if len(named) == len(COMMENTATORS) - len(commentators) else " and ".join(named))
+            + ".*\n\n") if named else ""
+    only_root = ("\n\n*Only the root texts were searched. To search a commentary as well, name the commentator in your question or choose one in the settings.*"
+                 if not commentators and not named and "not found in the passages" in result["answer"].lower() else "")
+    msg.content = understood + also + _with_links(result["answer"]) + only_root + (NOTES_READ + f"\n{used}" if used else "") + (
+        FOOTER + "click one to read the passage and, if needed, correct the translation or the Sanskrit. ✓ = used in the answer."
         if sources else "")
     msg.metadata = {"turn": turn}  # zodat het gesprek later verder kan
-    msg.actions = _source_actions(sources)
+    msg.actions = _source_actions(sources, question)
     await msg.update()
     if sources and not local and settings.get("literatuur", True):
         _background(_add_reading(msg, question))

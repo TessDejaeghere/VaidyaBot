@@ -52,14 +52,14 @@ export default function BronPaneel() {
   const blok = (kop, inhoud, veld) => (
     <div className="mb-3">
       <div className="flex items-center justify-between">
-        <span className="font-semibold text-sm" style={{ color: "#6D2B22" }}>{kop}</span>
+        <span className="font-semibold text-base" style={{ color: "#6D2B22" }}>{kop}</span>
         {veld && editField !== veld && (
           <Button variant="ghost" size="sm" onClick={() => startEdit(veld)}>✏️ edit</Button>
         )}
       </div>
       {veld && editField === veld ? (
         <div>
-          <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={5}
+          <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={8}
             placeholder={veld === "melding" ? "Describe what is wrong with the reference…" : ""} />
           <div className="flex gap-2 mt-1">
             <Button size="sm" onClick={save}>Save</Button>
@@ -67,7 +67,7 @@ export default function BronPaneel() {
           </div>
         </div>
       ) : (
-        inhoud && <p className="text-sm whitespace-pre-wrap" style={{ fontFamily: "Cambria, Georgia, serif" }}>{cursief(inhoud)}</p>
+        inhoud && <p className="text-base whitespace-pre-wrap" style={{ fontFamily: "Cambria, Georgia, serif", fontSize: "1.125rem", lineHeight: 1.55 }}>{cursief(inhoud)}</p>
       )}
     </div>
   );
@@ -75,37 +75,37 @@ export default function BronPaneel() {
   return (
     <div className="p-1">
       <h3 className="font-bold" style={{ color: "#6D2B22" }}>{props.label}</h3>
-      <p className="text-xs italic mb-2">
+      <p className="text-sm italic mb-2">
         {props.title}{props.carriedOver ? ` — ${props.carriedOver}` : ""}
         {(nu.corrected || []).length > 0 && (
           <span style={{ color: "#8a6d1a" }}> · ✏️ corrected by you: {nu.corrected.join(", ")}</span>
         )}
       </p>
 
-      <div className="flex items-center gap-2 mb-3 text-sm">
+      <div className="flex items-center gap-2 mb-3 text-base">
         <span className="opacity-80">Relevant to your question?</span>
         <Button variant={fb === true ? "default" : "outline"} size="sm"
           onClick={() => geefFeedback(true)}>👍</Button>
         <Button variant={fb === false ? "default" : "outline"} size="sm"
           onClick={() => geefFeedback(false)}>👎</Button>
-        {fb !== null && <span className="text-xs" style={{ color: "#2c6e2f" }}>✓ saved</span>}
+        {fb !== null && <span className="text-sm" style={{ color: "#2c6e2f" }}>✓ saved</span>}
       </div>
 
       {blok("Sanskrit (IAST)", nu.sanskrit, "text_iast")}
       {blok(props.lang === "en" || !nu.translation || (nu.corrected || []).includes("translation") ? "Proposed translation" : "Proposed translation (Dutch)",
             nu.translation || "(no translation available yet)", props.lang)}
       {props.check && (
-        <p className="text-xs mb-3" style={{ color: "#8a6d1a" }}>⚠ {props.checkNote ? `This translation is doubtful. ${props.checkNote} (Remark made by machine; please compare it with the Sanskrit.)` : "The automatic check marked this translation as doubtful. Please compare it with the Sanskrit."}</p>
+        <p className="text-sm mb-3" style={{ color: "#8a6d1a" }}>⚠ {props.checkNote ? `This translation is doubtful. ${props.checkNote} (Remark made by machine; please compare it with the Sanskrit.)` : "The automatic check marked this translation as doubtful. Please compare it with the Sanskrit."}</p>
       )}
       {(props.division || []).length > 0 && !bewerkt.translation && !bewerkt.sanskrit && (
         <div className="mb-3">
-          <span className="font-semibold text-sm" style={{ color: "#6D2B22" }}>Which part belongs to which verse</span>
-          <p className="text-xs italic opacity-80">In this edition the verse number falls in the middle of the text. Divided by machine, not yet checked.</p>
+          <span className="font-semibold text-base" style={{ color: "#6D2B22" }}>Which part belongs to which verse</span>
+          <p className="text-sm italic opacity-80">In this edition the verse number falls in the middle of the text. Divided by machine, not yet checked.</p>
           {props.division.map((d, i) => (
-            <div key={i} className="mt-2 text-sm" style={{ borderLeft: "2px solid #C9A227", paddingLeft: "0.75rem" }}>
-              <p className="text-xs font-semibold">{d.what}</p>
-              <p style={{ fontFamily: "Cambria, Georgia, serif" }}>{d.sanskrit}</p>
-              <p style={{ fontFamily: "Cambria, Georgia, serif" }}>{cursief(d.translation)}</p>
+            <div key={i} className="mt-2 text-base" style={{ borderLeft: "2px solid #C9A227", paddingLeft: "0.75rem" }}>
+              <p className="text-sm font-semibold">{d.what}</p>
+              <p style={{ fontFamily: "Cambria, Georgia, serif", fontSize: "1.125rem", lineHeight: 1.55 }}>{d.sanskrit}</p>
+              <p style={{ fontFamily: "Cambria, Georgia, serif", fontSize: "1.125rem", lineHeight: 1.55 }}>{cursief(d.translation)}</p>
             </div>
           ))}
         </div>
@@ -117,12 +117,12 @@ export default function BronPaneel() {
           </Button>
           {woorden && (
             <div className="mt-1">
-              <p className="text-xs italic opacity-80">Made by machine (Dharmamitra) and not checked; mistakes are possible. "–" means that the model gave only the dictionary form.</p>
+              <p className="text-sm italic opacity-80">Made by machine (Dharmamitra) and not checked; mistakes are possible. "–" means that the model gave only the dictionary form.</p>
               {props.words.map((deel, i) => (
                 <div key={i} className="mt-2">
-                  <p className="text-sm font-semibold" style={{ fontFamily: "Cambria, Georgia, serif" }}>{deel.line}</p>
-                  <table className="w-full text-sm">
-                    <thead><tr className="text-xs text-left opacity-80">
+                  <p className="text-base font-semibold" style={{ fontFamily: "Cambria, Georgia, serif", fontSize: "1.125rem", lineHeight: 1.55 }}>{deel.line}</p>
+                  <table className="w-full text-base">
+                    <thead><tr className="text-sm text-left opacity-80">
                       <th className="pr-2 font-normal">In the text</th><th className="pr-2 font-normal">Dictionary form</th><th className="font-normal">Grammar</th>
                     </tr></thead>
                     <tbody>
@@ -130,7 +130,7 @@ export default function BronPaneel() {
                         <tr key={j} style={{ borderTop: "1px solid #C9A22755" }}>
                           <td className="pr-2 align-top">{w.form || "–"}</td>
                           <td className="pr-2 align-top italic">{w.lemma}</td>
-                          <td className="align-top text-xs">{w.grammar}</td>
+                          <td className="align-top text-sm">{w.grammar}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -142,14 +142,14 @@ export default function BronPaneel() {
         </div>
       )}
       {props.inserted && (
-        <p className="text-xs mb-3" style={{ color: "#8a6d1a" }}>This edition includes here a passage that also occurs in the Aṣṭāṅgasaṅgraha.</p>
+        <p className="text-sm mb-3" style={{ color: "#8a6d1a" }}>This edition includes here a passage that also occurs in the Aṣṭāṅgasaṅgraha.</p>
       )}
       {props.intro && blok("Introduced by the commentator", props.intro, null)}
       {props.variants && blok("Variants (ed.)", props.variants, null)}
 
       {(props.related || []).length > 0 && (
         <div className="mb-3">
-          <span className="font-semibold text-sm" style={{ color: "#6D2B22" }}>
+          <span className="font-semibold text-base" style={{ color: "#6D2B22" }}>
             {props.isCommentary ? "The verse itself" : "Commentaries on this verse"}
           </span>
           {props.related.map((c) => (
@@ -158,7 +158,7 @@ export default function BronPaneel() {
                 {open[c.id] ? "▾" : "▸"} {c.who} ({c.ref})
               </Button>
               {open[c.id] && (
-                <div className="mt-1 pl-3 text-sm whitespace-pre-wrap" style={{ fontFamily: "Cambria, Georgia, serif", borderLeft: "2px solid #C9A227" }}>
+                <div className="mt-1 pl-3 text-base whitespace-pre-wrap" style={{ fontFamily: "Cambria, Georgia, serif", fontSize: "1.125rem", lineHeight: 1.55, borderLeft: "2px solid #C9A227" }}>
                   <p className="mb-2">{c.sanskrit}</p>
                   <p>{cursief(c.translation) || "(no translation available yet)"}</p>
                 </div>
@@ -187,14 +187,14 @@ export default function BronPaneel() {
         </div>
       )}
 
-      <div className="flex gap-3 text-sm mb-2">
+      <div className="flex gap-3 text-base mb-2">
         {props.pdfLink && <a href={props.pdfLink} target="_blank" rel="noreferrer">📖 edition PDF p. {props.pdfPage}</a>}
         {props.webLink && <a href={props.webLink} target="_blank" rel="noreferrer">🌐 read online (eSuśruta)</a>}
       </div>
 
-      {saved && <p className="text-xs" style={{ color: "#2c6e2f" }}>{saved === "melding" ? "✓ Your report has been saved for the administrator."
+      {saved && <p className="text-sm" style={{ color: "#2c6e2f" }}>{saved === "melding" ? "✓ Your report has been saved for the administrator."
         : `✓ Your ${NAAM[saved]} has been saved and is shown from now on.`}</p>}
-      <p className="text-xs italic mt-2 opacity-70">Edition: {props.edition}</p>
+      <p className="text-sm italic mt-2 opacity-70">Edition: {props.edition}</p>
     </div>
   );
 }

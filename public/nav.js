@@ -5,6 +5,8 @@
     chat: ["💬", "Chat"], glossary: ["📖", "Glossary"], notes: ["📝", "My notes"], articles: ["📚", "Articles"],
     compare: ["🔍", "Compare text versions"], key: ["🔑", "OpenRouter key"],
   };
+  // knoppen van Chainlit zelf die alleen een pictogram hebben; public/custom.css zet de naam erbij
+  const NAMES = { "search-chats-button": "Search", "new-chat-button": "New chat", "upload-button": "Add PDF", "chat-settings-open-modal": "Settings" };
   let items = null, current = "chat", nav = null, box = null;
   const frames = {}; // elke pagina blijft bestaan zodra ze geopend is, zodat halve invoer bewaard blijft
 
@@ -71,6 +73,14 @@
     if (!items || !list) return;
     if (!nav) build();
     if (nav.nextElementSibling !== list) list.before(nav);
+    Object.entries(NAMES).forEach(([id, name]) => {
+      const b = document.getElementById(id);
+      if (b && b.dataset.name !== name) { b.dataset.name = name; b.setAttribute("aria-label", name); }
+    });
+    document.querySelectorAll(".ai-message button:not([data-vb])").forEach((b) => {
+      const source = /^\[[#A]\d+\]/.test(b.textContent);
+      b.dataset.vb = source ? (b.textContent.includes("✓") ? "used" : "source") : "other"; // vormgeving in public/custom.css
+    });
     const header = document.getElementById("header");
     if (header && header !== ensure.header) {
       ensure.header = header;
@@ -88,6 +98,17 @@
   // een ander of nieuw gesprek kiezen brengt je terug naar de chat
   document.addEventListener("click", (e) => {
     if (current !== "chat" && e.target.closest('#thread-history a, #new-chat-button')) show("chat");
+  }, true);
+
+  // een bronnummer in het antwoord opent de bron, via de knop met dat nummer onder hetzelfde antwoord
+  document.addEventListener("click", (e) => {
+    const n = e.target.closest?.('a[href*="#vb-source-"]')?.getAttribute("href").split("#vb-source-")[1];
+    if (!n) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const after = [...document.querySelectorAll("button")].filter((b) => b.textContent.startsWith(`[#${n}]`)
+      && e.target.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    after[0]?.click();
   }, true);
 
   let tries = 0;

@@ -8,7 +8,7 @@ from .halves import split_translation, split_verse
 from .hints import hints
 from .openrouter import chat
 from .search import Searcher, fold
-from .works import ABBREVIATIONS, BRHATTRAYI, COMMENTATOR_NAMES, NAMES, name_of
+from .works import ABBREVIATIONS, BRHATTRAYI, COMMENTATOR_NAMES, COMMENTATORS, NAMES, name_of, named_commentators
 
 ANSWER_MODEL = "anthropic/claude-sonnet-4.5"
 LOCAL_MODEL = "local"
@@ -44,6 +44,11 @@ each of them, say what each root text states, and do not present a commentator's
 11. Consecutive verses can treat different conditions. Do not apply the treatment in one verse to the condition in the next unless the text says so. \
 "This", "that" or "she" in a verse refers to what came BEFORE it, never to the condition a later verse introduces. Where "Leads on from" is given \
 with a passage, it shows what that passage is about; it is not a numbered source.
+12. FORM. The first paragraph has no heading and IS the answer: one to three sentences that name the actual causes, treatments or meaning, with their sources. \
+Never open with a title, or with a sentence that only announces what follows ("Caraka identifies several causes"). \
+After it, give the details in at most four sections with a ### heading. Points of one or two sentences do not get a heading: put them together in one list, each starting with a **keyword**. \
+Leave out a section that would only repeat the first paragraph.
+13. If a term has different meanings in the passages (for example a plant and a disorder), give each meaning in the first paragraph.
 
 TERMINOLOGY, set by the researcher. This is about wording and interpretation; it is not a source and needs no citation. \
 Many of the translations do not follow it yet: then use the researcher's term yourself, without commenting on the translation. Also inside quotations: put the researcher's term \
@@ -182,6 +187,11 @@ def named_works(query: str) -> list[str]:
     return [w for w, name in NAMES.items() if re.search(name, q) or re.search(ABBREVIATIONS.get(w, r"(?!)"), query)]
 
 
+def with_named(query: str, commentators: list[str] | None) -> list[str] | None:
+    """De gekozen commentaren, met die waar de vraag zelf naar vraagt erbij. None = alle."""
+    return None if commentators is None else list(dict.fromkeys([*commentators, *named_commentators(query)]))
+
+
 def find(query: str, searcher: Searcher, k: int = 8, works: list[str] | None = None, commentators: list[str] | None = None,
          backend: str | None = None, on_step=None, use_hints: bool = True) -> tuple[list[dict], float]:
     """(passages, kosten). Een deel van de plaatsen is voor de verzen zelf: anders verdringen de commentaren ze.
@@ -192,15 +202,22 @@ def find(query: str, searcher: Searcher, k: int = 8, works: list[str] | None = N
             pool.submit(searcher.query_vec, query, backend)  # intussen al klaarzetten; een fout komt bij het zoeken zelf naar boven
             terms, wording, cost = hints(query)
     how = {"backend": backend, "terms": terms, "wording": wording}
+    asked = named_commentators(query)
+    commentators = with_named(query, commentators)
     named = [w for w in named_works(query) if works is None or w in works]
-    scope = named or works
+    scope = named or [w for w in dict.fromkeys(COMMENTATORS[c][2] for c in asked) if works is None or w in works] or works
+    literal = searcher.literal(query, scope, commentators, asked, backend)
+
+    def complete(found: list[dict]) -> list[dict]:  # zeldzame woorden uit de vraag gaan voor: daar vraagt men naar
+        ids = {r["id"] for r in literal}
+        return literal + [r for r in found if r["id"] not in ids]
 
     if not use_hints:  # offline: de zoeklijsten zijn zwakker, dus daar beslist de rangschikker (zoals gemeten met eval_ranking.py)
         how["commentators"] = commentators
         if len(named) > 1:
             columns = [searcher.search(query, k=3, works=[w], on_step=on_step, **how) for w in named]
-            return [r for row in zip_longest(*columns) for r in row if r], cost
-        return searcher.search(query, k=k, works=scope, on_step=on_step, **how), cost
+            return complete([r for row in zip_longest(*columns) for r in row if r]), cost
+        return complete(searcher.search(query, k=k, works=scope, on_step=on_step, **how)), cost
 
     def verses(n: int, only: list[str] | None) -> list[dict]:
         return searcher.search(query, k=n, works=only, commentators=[], rerank=False, **how)
@@ -219,8 +236,8 @@ def find(query: str, searcher: Searcher, k: int = 8, works: list[str] | None = N
     ranked = searcher.search(query, k=k, works=scope, commentators=commentators, backend=backend, on_step=on_step)
     rest = [r for r in ranked if r["id"] not in ids][:extra]
     if len(named) > 1:  # per werk bij elkaar, zodat het model ze niet verwisselt
-        return sorted(root + rest, key=lambda r: named.index(r["work"])), cost
-    return [r for row in zip_longest(root, rest) for r in row if r], cost
+        return sorted(complete(root + rest), key=lambda r: named.index(r["work"])), cost
+    return complete([r for row in zip_longest(root, rest) for r in row if r]), cost
 
 
 def answer(query: str, searcher: Searcher, k: int = 8,
@@ -278,6 +295,8 @@ def answer(query: str, searcher: Searcher, k: int = 8,
     else:
         text, cost = chat(messages, model=model, max_tokens=10000, on_token=on_token)
 
+    text = re.sub(r"\A\s*#{1,6} [^\n]*\n+", "", text)  # het antwoord begint meteen, zonder titel (regel 12)
+    text = re.sub(r"(?m)^#{1,2} ", "### ", text)
     cited = {int(m) for m in re.findall(r"#(\d+)", " ".join(re.findall(r"\[#[^\]]*\]", text)))}
     warnings = []
     if unknown := sorted(n for n in cited if not 1 <= n <= len(read)):
@@ -295,7 +314,8 @@ def answer(query: str, searcher: Searcher, k: int = 8,
     text = re.sub(r"\[#[^\]]*\]", lambda m: re.sub(r"#(\d+)", lambda d: f"#{number.get(int(d[1]), int(d[1]))}", m[0]), text)
     sources = [sources[i - 1] for i in shown]
     return {"answer": text + "".join(f"\n\n*Note: {n}*" for n in warnings), "sources": sources, "cost": cost + extra,
-            "question": query, "remarks": mine["rule"] + mine["remark"]}
+            "question": query, "remarks": mine["rule"] + mine["remark"],
+            "commentators": with_named(query, commentators)}
 
 
 def export_rows(sources: list[dict]) -> list[dict]:

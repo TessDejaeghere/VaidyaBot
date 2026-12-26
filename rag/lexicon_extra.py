@@ -23,6 +23,13 @@ def base_list() -> list[dict]:
     return json.loads(LEXICON.read_text(encoding="utf-8"))
 
 
+@lru_cache(maxsize=1)
+def iast() -> dict[str, str]:
+    """Term uit de lijst -> spelling met diakritische tekens. Door de machine gemaakt; de lijst zelf blijft zoals de onderzoeker ze schreef."""
+    path = LEXICON.with_name("lexicon_iast.json")
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
 def _key(s: str) -> str:
     s = "".join(c for c in unicodedata.normalize("NFD", s.lower()) if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", "", s)
@@ -64,10 +71,11 @@ def glossary(base: list[dict]) -> list[dict]:
     changes, out = load_changes(), []
     for e in base:
         row = {"id": e["term"], "term": e["term"], "variants": e["variants"], "description": _description(e["glosses_en"]),
+               "iast": iast().get(e["term"], ""),
                "status": "list", "checked": bool(e.get("attested"))}
         if c := changes.pop(e["term"], None):
             row |= {"status": "hidden"} if c.get("hidden") else {
-                "status": "changed", "term": c["term"], "variants": c["variants"], "description": c.get("nl", "")}
+                "iast": row["iast"] if c["term"] == e["term"] else "", "status": "changed", "term": c["term"], "variants": c["variants"], "description": c.get("nl", "")}
         out.append(row)
     out += [{"id": k, "term": c["term"], "variants": c["variants"], "description": c.get("nl", ""), "status": "own", "checked": True}
             for k, c in changes.items() if not c.get("hidden")]
