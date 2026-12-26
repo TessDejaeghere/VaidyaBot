@@ -1,19 +1,80 @@
-# VaidyaBot
+<p align="center">
+  <img src="docs/images/banner.png" alt="VaidyaBot: ask the Sanskrit medical classics" width="100%">
+</p>
 
-Chat application for philological research on classical Ayurvedic texts in Sanskrit. It answers questions **only** from the texts, with a verse reference for every statement, and shows the Sanskrit, a proposed English translation and the commentaries next to each source.
+**VaidyaBot** (*vaidya* = physician) is a research assistant for the classical works of Ayurvedic medicine, made for research on gynaecology, obstetrics and fertility in ancient India. You ask a question in plain English. VaidyaBot looks up the relevant passages in the Sanskrit texts and writes an answer that is meant to rest only on those passages, with a verse reference for each statement, so that you can check it yourself.
 
-This repository holds the program only. The texts, the search index, the search models and the API key are part of the installation package and are not included here.
+<p align="center">
+  <img src="docs/images/start.png" alt="The start screen of VaidyaBot" width="80%">
+</p>
 
-- `app/`: the chat interface (Chainlit)
-- `rag/`: search, answers, follow-up questions, corrections, updates
+## What it does
+
+| | |
+|---|---|
+| 📜 **Answers with sources** | Next to each source you see the Sanskrit, a proposed English translation and the commentaries on that verse. |
+| 🔤 **Word by word** | A grammatical analysis of each verse helps to check the translation. |
+| ⚖️ **Comparing** | Ask what Caraka, Suśruta and Vāgbhaṭa each say, or put two digital editions of a text side by side. |
+| 💬 **Follow-up questions** | *"And what does Suśruta say about it?"* |
+| ✏️ **The researcher decides** | Correct a translation, add a passage that was missed, or leave a note. VaidyaBot takes it into account with questions it fits. |
+| 📚 **Your own articles** | Add research articles as PDF. What scholars say is shown apart from what the Sanskrit texts say. |
+| 🔎 **Further reading** | Suggestions from a scholarly bibliography of about 6,500 titles. |
+| 📄 **Export** | Save an answer with its sources as a Word report or an Excel file. |
+
+## How it works
+
+```mermaid
+flowchart LR
+    Q["Your question"] --> S["Search on words<br/>and on meaning"]
+    T[("Sanskrit texts<br/>and translations")] --> S
+    S --> P["Best matching<br/>passages"]
+    P --> M["Language model writes<br/>from these passages"]
+    M --> A["Answer with<br/>verse references"]
+    A --> C["You check<br/>and correct"]
+    C -.-> S
+```
+
+The answers are written by a language model through [OpenRouter](https://openrouter.ai), with your own key. A smaller open-source model on your own computer is possible as well: it works offline, but is slower and makes more mistakes.
+
+## The texts
+
+| Work | Commentaries |
+|---|---|
+| Carakasaṃhitā | Cakrapāṇidatta |
+| Suśrutasaṃhitā | Ḍalhaṇa; Gayadāsa (in part) |
+| Aṣṭāṅgahṛdaya | Aruṇadatta; Hemādri (in part) |
+| Mādhavanidāna | Vijayarakṣita and Śrīkaṇṭhadatta; Vācaspati |
+| Śārṅgadharasaṃhitā | Āḍhamalla; Kāśīrāma |
+
+## Please keep in mind
+
+- The translations are **machine translations** and contain mistakes. They are proposals, not a scholarly edition.
+- An answer rests on a selection of passages. Always read the sources before you use it.
+- VaidyaBot is made for historical and philological research. It does **not give medical advice**.
+
+## What is in this repository
+
+This repository holds the program only. The texts, the search index, the search models and the user guide are part of the installation package for Windows and are not included here, so the program does not run from this repository alone.
+
+<details>
+<summary>For developers</summary>
+
+- `app/`: the chat interface ([Chainlit](https://chainlit.io))
+- `rag/`: search, answers, follow-up questions, notes, articles, corrections, updates
+- `public/`: the panels and the look of the app
 - `scripts/build_release.py`: builds the installation package for Windows
 - `scripts/export_repo.py`: copies the program from the working folder to this repository
 
-## Publishing an update
-
-In the working folder:
+**Publishing an update.** In the working folder:
 
     python scripts/export_repo.py --release "What is new, in English"
 
-Then commit and push in this repository. An installed VaidyaBot compares `vaidyabot_version.json` with its own version when it starts and offers the update. Texts, index, key, conversations and corrections are never touched.
-`Start_VaidyaBot.bat` is not updated this way: a change to that file needs a new installation package.
+Then commit and push in this repository. An installed VaidyaBot compares `vaidyabot_version.json` with its own version when it starts and offers the update. Texts, index, key, conversations, notes, articles and corrections are never touched. `Start_VaidyaBot.bat`, new data files and new Python packages are not updated this way: they need a new installation package.
+
+</details>
+
+## With thanks to
+
+- the [Suśruta Project](https://sushrutaproject.org) for the electronic texts, and [SARIT](https://sarit.indology.info) for the second edition used in the comparison
+- [Dharmamitra](https://dharmamitra.org), whose open models made the English translations and the word analysis
+- Dominik Wujastyk for the [bibliographies](https://github.com/wujastyk/bibliographies) behind the reading suggestions
