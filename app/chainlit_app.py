@@ -20,6 +20,7 @@ from rag.answer import LOCAL_MODEL, answer, citation, origin_note, export_rows, 
 from rag.corrections import FIELDS, apply_to_record, save_correction  # noqa: E402
 from rag.feedback import save_feedback  # noqa: E402
 from rag.lexicon_extra import load_additions, retract_addition, save_addition  # noqa: E402
+from rag import openrouter  # noqa: E402
 from rag.report import build_report  # noqa: E402
 from rag.search import Searcher  # noqa: E402
 from rag.works import BRHATTRAYI, COMMENTATORS, WORKS, commentator_label, name_of, short_name  # noqa: E402
@@ -222,6 +223,42 @@ async def _offer_update() -> None:
                          actions=[cl.Action(name="install_update", payload={}, label="⬇️ Install the update")]).send()
 
 
+async def _key_panel(status: str) -> None:
+    await cl.Message("", elements=[cl.CustomElement(name="SleutelPaneel", props={"status": status}, display="inline")]).send()
+
+
+@cl.action_callback("set_key")
+async def on_set_key(action: cl.Action) -> None:
+    await _key_panel("A key is already saved. Paste a new one to replace it." if openrouter.has_key()
+                     else "VaidyaBot needs a key to answer questions online.")
+
+
+KEY_RESULT = {
+    "ok": "✅ Your key works and has been saved. You can ask your question now.",
+    "unchecked": "✅ Your key has been saved, but it could not be checked: there is no connection to OpenRouter at the moment.",
+    "invalid": "⚠️ OpenRouter does not accept this key, so it was not saved. Copy the whole key again, or make a new one.",
+    "format": "⚠️ This does not look like an OpenRouter key. It starts with *sk-or-*. Copy the whole key and try again.",
+}
+
+
+@cl.action_callback("save_key")
+async def on_save_key(action: cl.Action) -> None:
+    if DEMO_PASSWORD:
+        return  # de online demo heeft één vaste sleutel
+    await cl.Message(KEY_RESULT[await asyncio.to_thread(openrouter.save_key, str(action.payload.get("key", "")))]).send()
+
+
+async def _key_in_chat(message: cl.Message) -> None:
+    """Sleutel toch als gewoon bericht geplakt: bewaren, maar het bericht en de gespreksnaam meteen wissen."""
+    text, message.content = message.content, "🔑 *(key removed)*"
+    await message.update()  # niet verwijderen: dan verdwijnt ook het antwoord van het scherm
+    if run := cl.context.current_run:
+        run.input = ""  # Chainlit bewaart de vraag ook hier
+    result = await asyncio.to_thread(openrouter.save_key, text)
+    await cl.context.emitter.init_thread("OpenRouter key")
+    await cl.Message(KEY_RESULT[result] + "\n\nI removed your key from this conversation.").send()
+
+
 @cl.action_callback("install_update")
 async def on_install_update(action: cl.Action) -> None:
     await action.remove()
@@ -288,8 +325,11 @@ async def start() -> None:
                  cl.Action(name="list_terms", payload={},
                            label="📖 My terms")]
         + ([cl.Action(name="open_compare", payload={}, label="🔍 Compare text versions")]
-           if compare.available() else []),
+           if compare.available() else [])
+        + ([] if DEMO_PASSWORD else [cl.Action(name="set_key", payload={}, label="🔑 OpenRouter key")]),
     ).send()
+    if not DEMO_PASSWORD and not openrouter.has_key():
+        await _key_panel("VaidyaBot needs a key to answer questions online. You only have to do this once.")
     _background(_offer_update())
 
 
@@ -675,6 +715,9 @@ async def on_stop() -> None:
 @cl.on_message
 async def main(message: cl.Message) -> None:
     query = message.content.strip()
+    if not DEMO_PASSWORD and openrouter.KEY.search(query):
+        await _key_in_chat(message)
+        return
     if cl.user_session.get("term_flow"):
         await _term_flow_input(query)
         return
@@ -733,20 +776,25 @@ async def main(message: cl.Message) -> None:
         raise
     except Exception as e:  # noqa: BLE001: show the researcher a readable message, never a hanging spinner
         cl.logger.exception("answer failed")
-        text = str(e)
+        text, key_problem = str(e), False
         if isinstance(e, local_llm.LocalModelError):
             hint = ("The open-source model on this computer could not answer. Close other programs to free up memory and "
                     "try again, or choose an online model in the settings.")
         elif "still failing after" in text or isinstance(e, OSError) and not isinstance(e, FileNotFoundError):
             hint = ("The online service cannot be reached. Check your internet connection and try again"
                     + (", or choose the open-source model in the settings: it works offline." if local_llm.available() else "."))
-        elif "openrouter_key" in text or "401" in text or "402" in text or "key" in text.lower():
-            hint = ("The connection to the language service does not work (the API key is missing or expired, "
-                    "or the credit has run out). Please let Tess know; you can ask your question again later."
+        elif isinstance(e, openrouter.NoKey) or re.search(r"HTTP 40[123]\b", text):
+            key_problem = True
+            hint = (("There is no OpenRouter key yet." if isinstance(e, openrouter.NoKey)
+                     else "The credit on your OpenRouter account has run out, or the limit of your key is reached. Add credit on "
+                          "[openrouter.ai](https://openrouter.ai/settings/credits) and ask your question again."
+                     if "HTTP 401" not in text else "OpenRouter no longer accepts your key. Please fill in a new one.")
                     + (" Meanwhile you can choose the open-source model in the settings." if local_llm.available() else ""))
         else:
             hint = "Something went wrong while searching or writing the answer. Please try again in a moment."
         msg.content = f"⚠️ {hint}"
+        if key_problem and not DEMO_PASSWORD:
+            msg.actions = [cl.Action(name="set_key", payload={}, label="🔑 OpenRouter key")]
         await msg.update()
         return
 

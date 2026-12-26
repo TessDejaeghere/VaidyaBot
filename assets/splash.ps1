@@ -1,5 +1,5 @@
 # Startscherm met laadbalk: blijft staan tot de app antwoordt. Exitcode 0 = klaar, 2 = niet gestart.
-param([string]$Url = "http://localhost:8765", [int]$Timeout = 180)
+param([string]$Url = "http://localhost:8765", [int]$Timeout = 420)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -16,8 +16,8 @@ if (Test-Path $img) {
   $p.SetBounds(150, 18, 120, 120); $f.Controls.Add($p)
 }
 $l = New-Object System.Windows.Forms.Label
-$l.Text = "VaidyaBot is starting, one moment please..."; $l.ForeColor = $maroon; $l.TextAlign = "MiddleCenter"
-$l.Font = New-Object System.Drawing.Font("Segoe UI", 11); $l.SetBounds(10, 150, 400, 30); $f.Controls.Add($l)
+$l.Text = "VaidyaBot is starting, one moment please...`nThe first time can take a few minutes."; $l.ForeColor = $maroon; $l.TextAlign = "MiddleCenter"
+$l.Font = New-Object System.Drawing.Font("Segoe UI", 11); $l.SetBounds(10, 144, 400, 44); $f.Controls.Add($l)
 $b = New-Object System.Windows.Forms.ProgressBar
 $b.Style = "Marquee"; $b.MarqueeAnimationSpeed = 25; $b.SetBounds(60, 194, 300, 12); $f.Controls.Add($b)
 $script:code = 2; $script:task = $null; $t0 = Get-Date

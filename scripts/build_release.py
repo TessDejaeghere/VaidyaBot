@@ -5,8 +5,7 @@ installeren, projectbestanden kopiëren, snelkoppeling-script genereren.
 
   python scripts/build_release.py [--dest dist/VaidyaBot]
 
-De sleutel (openrouter_key.txt) wordt bewust NIET meegenomen: die zet je
-tijdens de installatie op de doelmachine neer.
+De sleutel wordt bewust NIET meegenomen: de onderzoeker vult zijn eigen sleutel in de app in.
 """
 import argparse
 import os
@@ -18,6 +17,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+VERSIONS = ROOT / "scripts" / "release_versions.txt"
 PY_VERSION = "3.11.9"
 EMBED_URL = f"https://www.python.org/ftp/python/{PY_VERSION}/python-{PY_VERSION}-embed-amd64.zip"
 GET_PIP = "https://bootstrap.pypa.io/get-pip.py"
@@ -55,17 +55,16 @@ pause
 INSTALL_TXT = """VaidyaBot installeren (voor Tess)
 
 1. Kopieer deze hele map naar de computer, bijvoorbeeld naar C:\\VaidyaBot (niet in OneDrive).
-2. Open openrouter_key.txt met Kladblok en plak de sleutel op de aangegeven plaats. Bewaar het bestand.
-   Zet je datzelfde bestand in de map "VaidyaBot data" in de persoonlijke map, dan blijft de sleutel ook na een update werken.
-3. Dubbelklik op Installeer.bat. Op het bureaublad komt een snelkoppeling "VaidyaBot".
-4. Start VaidyaBot met die snelkoppeling. De eerste keer duurt het langer.
+2. Dubbelklik op Installeer.bat. Op het bureaublad komt een snelkoppeling "VaidyaBot".
+3. Start VaidyaBot met die snelkoppeling. De eerste keer duurt het langer.
+4. VaidyaBot vraagt zelf om de OpenRouter-sleutel. Later wijzigen kan met de knop "OpenRouter key" onder het welkomstbericht.
 
 Stond er al een oudere versie? Neem de gesprekken en verbeteringen over voordat je de nieuwe versie voor het eerst start.
 Open een opdrachtprompt in deze map en typ (met het pad van de oude map):
    set "VAIDYABOT_USER_DATA=%USERPROFILE%\\VaidyaBot data"
    python\\python.exe -m rag.paths "C:\\pad\\naar\\de\\oude\\map"
 
-Bijwerken: sluit VaidyaBot, vervang deze map door de nieuwe en doe stap 3 opnieuw.
+Bijwerken: sluit VaidyaBot, vervang deze map door de nieuwe en doe stap 2 opnieuw.
 Gesprekken, verbeteringen en eigen termen staan apart in "VaidyaBot data" en blijven bewaard.
 """
 
@@ -103,9 +102,12 @@ def main() -> None:
         urllib.request.urlretrieve(GET_PIP, gp)
         run([str(pydir / "python.exe"), str(gp), "--no-warn-script-location"])
         gp.unlink()
-    run([str(pydir / "python.exe"), "-m", "pip", "install", "--no-warn-script-location",
+    done, wanted = pydir / "geinstalleerd.txt", (ROOT / "requirements.txt").read_text() + VERSIONS.read_text()
+    if not done.exists() or done.read_text() != wanted:  # opnieuw bouwen hoeft niet alles opnieuw te downloaden
+        run([str(pydir / "python.exe"), "-m", "pip", "install", "--no-warn-script-location",
          "--ignore-installed", "--prefer-binary",
          "-r", str(ROOT / "requirements.txt")])
+        done.write_text(wanted)
 
     # 3. projectbestanden
     for d in COPY_DIRS:
@@ -125,13 +127,12 @@ def main() -> None:
         sys.exit(f"STOP: persoonlijke gegevens in het pakket: {', '.join(found)}. "
                  "Bouw in een nieuwe map (--dest) of haal ze eerst weg.")
 
-    # 4. snelkoppeling-script + sleutel-placeholder
+    # 4. snelkoppeling-script (de sleutel vult de onderzoeker in de app in)
     (dest / "Maak_Snelkoppeling.ps1").write_text(SHORTCUT_PS1, encoding="utf-8")
     (dest / "Installeer.bat").write_text(INSTALL_BAT, encoding="ascii", newline="\r\n")
     (dest / "INSTALLEREN.txt").write_text(INSTALL_TXT, encoding="utf-8-sig", newline="\r\n")
-    key_file = dest / "openrouter_key.txt"
-    if not key_file.exists():
-        key_file.write_text('OPENROUTER_KEY = "PLAK-HIER-DE-SLEUTEL"\n', encoding="utf-8")
+    if (dest / "openrouter_key.txt").exists():
+        sys.exit("STOP: er staat een sleutel in het pakket")
     # eigen auth-secret per installatie (vereist voor de gespreksgeschiedenis)
     env_file = dest / ".env"
     if not env_file.exists():

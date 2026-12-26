@@ -22,6 +22,10 @@ All texts come from the **eTexts of the Suśruta Project**: about 29,900 passage
 - By default VaidyaBot searches the **root texts only**. In the settings (the gear icon in the message box) you choose **which commentators to search as well**, one or more.
 - Whatever you choose, the source panel of every verse has a button for **each commentary on that verse**. Click to open or close it.
 
+## Your OpenRouter key
+
+The online models work with your own account on [openrouter.ai](https://openrouter.ai). The button **🔑 OpenRouter key** below the welcome message shows the steps and lets you fill in or replace your key. A question costs about 1.5 to 3.5 cents. The key stays on this computer. Do not type it as an ordinary message.
+
 ## How it works
 
 Your question is searched in three ways at once: **literally** (keywords, also inside Sanskrit compounds), **by meaning** (across the Sanskrit and the translations), and via the **gynaecological glossary** (about 190 technical terms that link your English description to the Sanskrit terminology). The best passages are given to the language model, which is instructed to answer **only from those passages**, with a source reference for every statement. If the answer is not in the passages, it should say so.

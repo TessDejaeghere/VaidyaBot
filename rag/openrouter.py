@@ -1,7 +1,7 @@
 """Minimal OpenRouter client with retries.
 
 Key: environment variable OPENROUTER_API_KEY (hosted, e.g. a Hugging Face Space secret),
-otherwise openrouter_key.txt in the user's data folder or next to the app (local installation)."""
+otherwise openrouter_key.txt in the user's data folder (filled in through the app) or next to the app."""
 import json
 import os
 import re
@@ -16,16 +16,51 @@ ROOT = Path(__file__).resolve().parent.parent
 BASE = "https://openrouter.ai/api/v1"
 
 
+KEY = re.compile(r"sk-or-[A-Za-z0-9\-_]{16,}")
+OWN_KEY = USER_DATA / "openrouter_key.txt"  # hier overleeft de sleutel een update
+
+
+class NoKey(RuntimeError):
+    pass
+
+
 def api_key() -> str:
     env = os.environ.get("OPENROUTER_API_KEY", "").strip()
     if env:
         return env
-    own = USER_DATA / "openrouter_key.txt"  # hier overleeft de sleutel een update
-    text = (own if own.exists() else ROOT / "openrouter_key.txt").read_text()
-    m = re.search(r"sk-or-[A-Za-z0-9\-_]+", text)
+    for f in (OWN_KEY, ROOT / "openrouter_key.txt"):
+        if f.exists() and (m := KEY.search(f.read_text(encoding="utf-8-sig", errors="ignore"))):
+            return m.group(0)
+    raise NoKey("no OpenRouter key")
+
+
+def has_key() -> bool:
+    try:
+        return bool(api_key())
+    except NoKey:
+        return False
+
+
+def save_key(text: str) -> str:
+    """Eigen sleutel nakijken bij OpenRouter en bewaren. Geeft "ok", "unchecked" (geen verbinding), "invalid" of "format"."""
+    m = KEY.search(text)
     if not m:
-        raise RuntimeError("no sk-or- key found in openrouter_key.txt")
-    return m.group(0)
+        return "format"
+    result = "ok"
+    try:
+        req = urllib.request.Request(f"{BASE}/key", headers={"Authorization": f"Bearer {m.group(0)}"})
+        urllib.request.urlopen(req, timeout=15).close()
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return "invalid"  # een werkende oude sleutel blijft dan staan
+        result = "unchecked"
+    except OSError:
+        result = "unchecked"
+    OWN_KEY.parent.mkdir(parents=True, exist_ok=True)
+    tmp = OWN_KEY.with_name(OWN_KEY.name + ".tmp")
+    tmp.write_text(m.group(0) + "\n", encoding="utf-8")
+    os.replace(tmp, OWN_KEY)
+    return result
 
 
 def _open(path: str, payload: dict, retries: int = 5, timeout: int = 180):
