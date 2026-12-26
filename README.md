@@ -23,16 +23,10 @@
 
 ## How it works
 
-```mermaid
-flowchart LR
-    Q["Your question"] --> S["Search on words<br/>and on meaning"]
-    T[("Sanskrit texts<br/>and translations")] --> S
-    S --> P["Best matching<br/>passages"]
-    P --> M["Language model writes<br/>from these passages"]
-    M --> A["Answer with<br/>verse references"]
-    A --> C["You check<br/>and correct"]
-    C -.-> S
-```
+1. **Search.** VaidyaBot searches the Sanskrit texts and their translations, on words and on meaning.
+2. **Select.** The passages that fit your question best are chosen, together with the verses around them.
+3. **Write.** A language model writes the answer from these passages and names the verse for each statement.
+4. **Check.** You read the sources next to the answer and correct where needed. VaidyaBot remembers your corrections.
 
 The answers are written by a language model through [OpenRouter](https://openrouter.ai), with your own key. A smaller open-source model on your own computer is possible as well: it works offline, but is slower and makes more mistakes.
 
