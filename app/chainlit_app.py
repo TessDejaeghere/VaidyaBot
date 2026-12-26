@@ -11,13 +11,14 @@ from pathlib import Path
 
 import chainlit as cl
 import pandas as pd
+from chainlit.config import config as chainlit_config
 from chainlit.data.sql_alchemy import SQLAlchemyDataLayer
 from chainlit.server import app as web
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from rag import compare, local_llm, paths, update  # noqa: E402
-from rag.grammar import analysis
-from rag.halves import split_translation, split_verse
+from rag import articles, compare, literature, local_llm, notes, paths, update  # noqa: E402
+from rag.grammar import analysis  # noqa: E402
+from rag.halves import split_translation, split_verse  # noqa: E402
 from rag.answer import LOCAL_MODEL, answer, citation, origin_note, export_rows, kind, translation  # noqa: E402
 from rag.corrections import FIELDS, apply_to_record, save_correction  # noqa: E402
 from rag.feedback import save_feedback  # noqa: E402
@@ -134,6 +135,7 @@ def _data_layer() -> SQLAlchemyDataLayer:
 DEMO_PASSWORD = os.environ.get("VAIDYABOT_PASSWORD", "").strip().strip('"').strip("'")
 
 if DEMO_PASSWORD:
+    chainlit_config.features.spontaneous_file_upload.enabled = False  # de demo neemt geen artikelen aan
     # Online (bv. Hugging Face Space): inloggen met een wachtwoord, zodat niet iedereen
     # met de link vragen kan stellen op kosten van de API-sleutel.
     # Spaties of aanhalingstekens rond het geplakte geheim/wachtwoord worden genegeerd.
@@ -291,6 +293,8 @@ async def _send_settings() -> None:
                                     description="Choose none to search the root texts only. The commentaries on a verse "
                                                 "can always be opened from the source panel."),
         cl.input_widget.Slider(id="bronnen", label="Number of sources", initial=8, min=3, max=15, step=1),
+        cl.input_widget.Switch(id="literatuur", label="Suggest further reading", initial=True,
+                               description="Scholarly literature on the subject of your question, below the answer. Online models only."),
     ]).send()
     cl.user_session.set("settings", settings)
 
@@ -325,7 +329,9 @@ async def start() -> None:
         actions=[cl.Action(name="add_term", payload={},
                            label="➕ Add a term to the glossary"),
                  cl.Action(name="list_terms", payload={},
-                           label="📖 My terms")]
+                           label="📖 My terms"),
+                 cl.Action(name="list_notes", payload={}, label="📝 My notes")]
+        + ([] if DEMO_PASSWORD else [cl.Action(name="list_articles", payload={}, label="📚 My articles")])
         + ([cl.Action(name="open_compare", payload={}, label="🔍 Compare text versions")]
            if compare.available() else [])
         + ([] if DEMO_PASSWORD else [cl.Action(name="set_key", payload={}, label="🔑 OpenRouter key")]),
@@ -344,7 +350,7 @@ async def on_resume(thread) -> None:
         meta = step.get("metadata") or {}
         turn = (json.loads(meta) if isinstance(meta, str) else meta).get("turn")
         if turn:
-            history.append({**turn, "answer": (step.get("output") or "").split(FOOTER)[0]})
+            history.append({**turn, "answer": (step.get("output") or "").split(SCHOLARS)[0].split(READING)[0].split(FOOTER)[0].split(NOTES_READ)[0]})
             last = step
     cl.user_session.set("history", history)
     cl.user_session.set("last_sources", None)
@@ -363,17 +369,26 @@ async def _restore_sources(turn: dict, message_id: str) -> None:
     if len(sources) != len(turn["sources"]) or cl.user_session.get("last_sources"):
         return  # nummering zou niet kloppen, of er is intussen al een nieuw antwoord
     _remember(sources, turn["answer"], turn["question"], turn["model"])
-    for a in _source_actions(sources):
+    cl.user_session.set("last_reading", literature.by_ids(turn.get("reading") or []))
+    actions = _source_actions(sources)
+    if (said := turn.get("scholars")) and not DEMO_PASSWORD:
+        used = await asyncio.to_thread(articles.by_refs, said["refs"])
+        cl.user_session.set("last_scholars", {"text": said["text"], "used": used} if all(used) else None)
+        actions += _article_actions(used)
+    for a in actions:
         await a.send(for_id=message_id)
 
 
 def _remember(sources: list[dict], answer_text: str, question: str, model_label: str) -> None:
     for key, value in (("last_sources", sources), ("last_answer", answer_text),
-                       ("last_query", question), ("last_model", model_label)):
+                       ("last_query", question), ("last_model", model_label), ("last_reading", []), ("last_scholars", None)):
         cl.user_session.set(key, value)
 
 
 FOOTER = "\n\n---\n**Sources**: "
+NOTES_READ = "\n\n📝 *Your notes read with this question:*"
+SCHOLARS = "\n\n---\n**What scholars say**: "
+READING = "\n\n---\n**Further reading**: "
 
 
 def _source_actions(sources: list[dict]) -> list[cl.Action]:
@@ -383,9 +398,47 @@ def _source_actions(sources: list[dict]) -> list[cl.Action]:
         actions.append(cl.Action(name="open_source", payload={"i": i}, label=(
             f"[#{i}] {mark} {short_name(r['work'], r['commentator'])}, {r['section']} {r['chapter_n']}.{r['passage']}{f' ({c})' if (c := origin_note(r)) else ''}")))
     if sources:
+        actions.append(cl.Action(name="add_note", payload={"mode": "passage"}, label="➕ A passage is missing"))
+        actions.append(cl.Action(name="add_note", payload={"mode": "remark"}, label="✏️ Adjust this answer"))
         actions.append(cl.Action(name="export_report", payload={}, label="📄 Download as report (Word)"))
         actions.append(cl.Action(name="export_excel", payload={}, label="⬇ Export to Excel"))
     return actions
+
+
+SCHOLARS_NOTE = "*from your own articles. These are modern interpretations, not the Sanskrit texts.*\n\n"
+
+
+def _article_actions(used: list[dict | None]) -> list[cl.Action]:
+    return [cl.Action(name="open_article", payload={"id": r["id"], "page": r["page"]}, label=f"[A{i}] 📚 {articles.label(r)}")
+            for i, r in enumerate(used, 1) if r]
+
+
+async def _add_scholars(msg: cl.Message, question: str, model: str) -> None:
+    """Wat de eigen artikelen zeggen: een aparte aanvraag, zodat het antwoord uit de Sanskrietteksten er nooit door beïnvloed wordt."""
+    text, used, _ = await asyncio.to_thread(articles.scholars_say, question, get_searcher(), model)
+    if not text:
+        return
+    at = min((i for mark in (READING, FOOTER) if (i := msg.content.find(mark)) >= 0), default=len(msg.content))
+    msg.content = msg.content[:at] + SCHOLARS + SCHOLARS_NOTE + text + msg.content[at:]
+    msg.metadata = {"turn": {**msg.metadata["turn"], "scholars": {"text": text, "refs": [r["ref"] for r in used]}}}
+    await msg.update()
+    if cl.user_session.get("last_query") == question:
+        cl.user_session.set("last_scholars", {"text": text, "used": used})
+    for a in _article_actions(used):
+        await a.send(for_id=msg.id)
+
+
+async def _add_reading(msg: cl.Message, question: str) -> None:
+    """Leestips komen na het antwoord, zodat niemand erop hoeft te wachten."""
+    items, _ = await asyncio.to_thread(literature.further_reading, question, get_searcher())
+    if not items:
+        return
+    head, foot = msg.content.split(FOOTER, 1)
+    msg.content = head + READING + literature.as_markdown(items) + FOOTER + foot
+    msg.metadata = {"turn": {**msg.metadata["turn"], "reading": [r["id"] for r in items]}}
+    await msg.update()
+    if cl.user_session.get("last_query") == question:  # intussen kan er al een nieuwe vraag zijn
+        cl.user_session.set("last_reading", items)
 
 
 @cl.on_settings_update
@@ -419,7 +472,8 @@ async def do_report() -> None:
     from datetime import datetime
     path = EXPORT_DIR / f"report_{datetime.now():%Y%m%d_%H%M%S}.docx"
     build_report(path, cl.user_session.get("last_query") or "", answer_text, sources,
-                 cl.user_session.get("last_model") or "")
+                 cl.user_session.get("last_model") or "", cl.user_session.get("last_reading") or [],
+                 cl.user_session.get("last_scholars"))
     await cl.Message(f"Report saved as {path.name}",
                      elements=[cl.File(name=path.name, path=str(path))]).send()
 
@@ -666,6 +720,170 @@ async def on_delete_term(action: cl.Action) -> None:
                      "(The history is kept; you can always add it again.)").send()
 
 
+# -- notities: gemiste passages en bijsturingen (rag/notes.py) ----------------
+async def _note_panel(mode: str, **props) -> None:
+    key = f"notes_{mode}_{len(cl.user_session.get('note_panels') or {})}"
+    el = cl.CustomElement(name="NotitiePaneel", props={"panel": key, "mode": mode, **props}, display="inline")
+    cl.user_session.set("note_panels", {**(cl.user_session.get("note_panels") or {}), key: el})
+    await cl.Message("", elements=[el]).send()
+
+
+async def _note_update(panel: str, **props) -> None:
+    if el := (cl.user_session.get("note_panels") or {}).get(panel):
+        el.props = {**el.props, "error": None, **props}
+        await el.update()
+
+
+def _note_rows() -> list[dict]:
+    s = get_searcher()
+    return [{**{k: n[k] for k in ("note_id", "kind", "question", "text")},
+             "refs": "; ".join(citation(r) for i in n["passages"] if (r := s.by_id(i)))} for n in notes.load()]
+
+
+@cl.action_callback("add_note")
+async def on_add_note(action: cl.Action) -> None:
+    question = cl.user_session.get("last_query") or ""
+    if action.payload["mode"] == "remark":
+        await _note_panel("remark", question=question)
+        return
+    rows = await cl.make_async(notes.sections)(get_searcher(), list(WORKS))
+    await _note_panel("passage", question=question, sections=[{**r, "title": WORKS[r["work"]]} for r in rows])
+
+
+@cl.action_callback("list_notes")
+async def on_list_notes(action: cl.Action) -> None:
+    await _note_panel("list", notes=await cl.make_async(_note_rows)())
+    if not cl.user_session.get("last_query"):
+        await cl.context.emitter.init_thread("My notes")
+
+
+@cl.action_callback("note_lookup")
+async def on_note_lookup(action: cl.Action) -> None:
+    p = action.payload
+    found = await cl.make_async(notes.lookup)(get_searcher(), p["work"], p["section"], p["chapter"], p["verse"])
+    await _note_update(p["panel"], ref_={k: p[k] for k in ("work", "section", "chapter", "verse")},
+                       found=[{"id": r["id"], "ref": citation(r), "sanskrit": r["text_iast"], "translation": translation(r)[0]} for r in found],
+                       error=None if found else "This verse was not found. Please check the chapter and the verse number.")
+
+
+@cl.action_callback("note_save")
+async def on_note_save(action: cl.Action) -> None:
+    p = action.payload
+    try:
+        notes.add(p["kind"], p.get("question") or "", p.get("text") or "", p.get("passages"), by=_by())
+    except ValueError as e:
+        await _note_update(p["panel"], error=str(e))
+        return
+    await _note_update(p["panel"], done={
+        "passage": "Saved. This passage is now used for this question and for questions like it.",
+        "remark": "Saved. VaidyaBot reads this note only with questions about this subject.",
+        "rule": "Saved. VaidyaBot reads this rule with every question."}[p["kind"]] + " You find it under 📝 My notes.")
+
+
+@cl.action_callback("note_edit")
+async def on_note_edit(action: cl.Action) -> None:
+    notes.edit(action.payload["id"], action.payload["text"])
+    await _note_update(action.payload["panel"], notes=await cl.make_async(_note_rows)())
+
+
+@cl.action_callback("note_delete")
+async def on_note_delete(action: cl.Action) -> None:
+    notes.delete(action.payload["id"])
+    await _note_update(action.payload["panel"], notes=await cl.make_async(_note_rows)())
+
+
+# -- eigen onderzoeksartikelen (rag/articles.py) -------------------------------
+async def _article_panel(panel: str | None = None) -> None:
+    rows = await asyncio.to_thread(articles.load)
+    if el := (cl.user_session.get("article_panels") or {}).get(panel):
+        el.props = {**el.props, "articles": rows}
+        await el.update()
+        return
+    panels = cl.user_session.get("article_panels") or {}
+    key = f"articles_{len(panels)}"
+    el = cl.CustomElement(name="ArtikelPaneel", props={"panel": key, "articles": rows}, display="inline")
+    cl.user_session.set("article_panels", {**panels, key: el})
+    await cl.Message("", elements=[el]).send()
+
+
+@cl.action_callback("list_articles")
+async def on_list_articles(action: cl.Action) -> None:
+    if not DEMO_PASSWORD:
+        await _article_panel()
+        if not cl.user_session.get("last_query"):
+            await cl.context.emitter.init_thread("My articles")
+
+
+@cl.action_callback("article_add")
+async def on_article_add(action: cl.Action) -> None:
+    if DEMO_PASSWORD:
+        return  # de online demo bewaart geen artikelen van anderen
+    if not openrouter.has_key():
+        await _key_panel("VaidyaBot needs a key to make articles searchable.")
+        return
+    files = await cl.AskFileMessage("Choose one or more PDF files.", accept={"application/pdf": [".pdf"]}, max_files=10,
+                                    max_size_mb=articles.MAX_MB, timeout=600).send()
+    try:
+        if files:
+            await _add_articles(files)
+            await _article_panel()
+    finally:
+        await cl.context.emitter.task_end()  # Chainlit laat na een uploadvraag uit een knop anders de stopknop staan
+
+
+async def _add_articles(files: list) -> None:
+    msg = cl.Message("⏳ Reading…")
+    await msg.send()
+    done = []
+    for i, f in enumerate(files, 1):
+        msg.content = "\n\n".join([*done, f"⏳ Reading {i} of {len(files)}: {f.name}…"])
+        await msg.update()
+        try:
+            a = await asyncio.to_thread(articles.add, f.path, f.name)
+            done.append(f"✅ {f.name}: added as *{a['author'] or 'author unknown'}{', ' + a['year'] if a['year'] else ''}, {a['title']}*.")
+        except articles.ArticleError as e:
+            done.append(f"⚠️ {f.name}: {e}")
+        except Exception:  # noqa: BLE001
+            cl.logger.exception("article failed")
+            done.append(f"⚠️ {f.name}: this did not work. Check your internet connection and your OpenRouter credit, and try again.")
+    await asyncio.sleep(0.5)  # anders kan het bewaren van "Reading…" dit resultaat nog inhalen
+    msg.content = "\n\n".join(done) + ("\n\nPlease check author, year and title in the list, and correct them where needed, under 📚 My articles." if "✅" in "".join(done) else "")
+    await msg.update()
+
+
+@cl.action_callback("article_edit")
+async def on_article_edit(action: cl.Action) -> None:
+    await asyncio.to_thread(articles.edit, action.payload["id"], action.payload)
+    await _article_panel(action.payload["panel"])
+
+
+@cl.action_callback("article_delete")
+async def on_article_delete(action: cl.Action) -> None:
+    await asyncio.to_thread(articles.delete, action.payload["id"])
+    await _article_panel(action.payload["panel"])
+
+
+@cl.action_callback("open_article")
+async def on_open_article(action: cl.Action) -> None:
+    p = action.payload
+    path = None if DEMO_PASSWORD else articles.pdf(p["id"])
+    if not path:
+        await cl.Message("This article is no longer in your list.").send()
+        return
+    el = cl.Pdf(name="Article", path=str(path), page=int(p["page"]), display="side")
+    await cl.ElementSidebar.set_elements([el], key=f"art-{p['id']}-{p['page']}")
+    await cl.ElementSidebar.set_title(f"Article, page {p['page']} of the PDF")
+
+
+@cl.action_callback("ask_again")
+async def on_ask_again(action: cl.Action) -> None:
+    await _note_update(action.payload["panel"], asked=True)
+    message = cl.Message(action.payload["question"], type="user_message", author=_by())
+    await message.send()
+    cl.user_session.set("history", [])  # de vraag staat op zichzelf; het oude antwoord hoort niet mee te sturen
+    await main(message)
+
+
 @cl.action_callback("save_feedback")
 async def on_save_feedback(action: cl.Action) -> None:
     p = action.payload
@@ -737,6 +955,16 @@ async def main(message: cl.Message) -> None:
     if not DEMO_PASSWORD and openrouter.KEY.search(query):
         await _key_in_chat(message)
         return
+    if (files := [e for e in message.elements or [] if e.path and str(e.name).lower().endswith(".pdf")]) and not DEMO_PASSWORD:
+        if openrouter.has_key():
+            await _add_articles(files)  # met de paperclip of gesleept; een vraag erbij wordt daarna gewoon beantwoord
+        else:
+            await _key_panel("VaidyaBot needs a key to make articles searchable.")
+        if not query:
+            await _article_panel()
+            if not cl.user_session.get("last_query"):
+                await cl.context.emitter.init_thread("My articles")
+            return
     if cl.user_session.get("term_flow"):
         await _term_flow_input(query)
         return
@@ -825,9 +1053,14 @@ async def main(message: cl.Message) -> None:
     cl.user_session.set("history", history + [{**turn, "answer": result["answer"]}])
 
     understood = f"*Follow-up question, understood as: {question}*\n\n" if history and question != query else ""
-    msg.content = understood + result["answer"] + (
+    used = "".join(f"\n- {n['text']}" for n in result.get("remarks") or [])
+    msg.content = understood + result["answer"] + (NOTES_READ + f"\n{used}" if used else "") + (
         FOOTER + "click a button below to read the passage and, if needed, correct the translation or the Sanskrit."
         if sources else "")
     msg.metadata = {"turn": turn}  # zodat het gesprek later verder kan
     msg.actions = _source_actions(sources)
     await msg.update()
+    if sources and not local and settings.get("literatuur", True):
+        _background(_add_reading(msg, question))
+    if not local and not DEMO_PASSWORD and articles.load():
+        _background(_add_scholars(msg, question, model))

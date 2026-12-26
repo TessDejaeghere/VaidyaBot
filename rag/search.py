@@ -258,11 +258,8 @@ class Searcher:
         return qv
 
     # -- relevance feedback (👍/👎 van de onderzoeker) -------------------------
-    def _feedback_for(self, qv: np.ndarray, backend: str) -> dict[str, bool]:
-        """Laatste oordeel per chunk-id uit eerdere, voldoende gelijkende vragen."""
-        entries = load_feedback()
-        if not entries:
-            return {}
+    def cached_vecs(self, texts: list[str], backend: str) -> dict[str, list[float]]:
+        """Vectoren van eerdere vragen en notities; elke tekst wordt maar één keer berekend."""
         # cache per embeddingmodel: vectoren van verschillende backends zijn onvergelijkbaar
         all_caches = load_query_vecs()
         model_name = self._space(backend)[0]
@@ -270,7 +267,7 @@ class Searcher:
         if all_caches and not all(isinstance(v, dict) for v in all_caches.values()):
             all_caches = {}  # oud, plat formaat zonder modelsleutel: opnieuw opbouwen
         cache = all_caches.setdefault(model_key, {})
-        missing = sorted({e["query"] for e in entries if e.get("query")} - set(cache))
+        missing = sorted(set(texts) - set(cache))
         if missing:
             if backend == "openai":
                 from .openrouter import embed
@@ -282,6 +279,14 @@ class Searcher:
                 v = np.asarray(v, dtype=np.float32)
                 cache[t] = (v / np.linalg.norm(v)).tolist()
             save_query_vecs(all_caches)
+        return cache
+
+    def _feedback_for(self, qv: np.ndarray, backend: str) -> dict[str, bool]:
+        """Laatste oordeel per chunk-id uit eerdere, voldoende gelijkende vragen."""
+        entries = load_feedback()
+        if not entries:
+            return {}
+        cache = self.cached_vecs([e["query"] for e in entries if e.get("query")], backend)
         threshold = FEEDBACK_SIM.get(backend, 0.75)
         out: dict[str, bool] = {}
         for e in entries:  # chronologisch: het laatste oordeel wint

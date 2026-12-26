@@ -6,6 +6,7 @@ from pathlib import Path
 from docx import Document
 from docx.shared import Pt, RGBColor
 
+from .articles import reference
 from .answer import citation, origin_note, kind, translation
 
 MAROON = RGBColor(0x6D, 0x2B, 0x22)
@@ -31,7 +32,7 @@ def _add_markdown(doc: Document, text: str) -> None:
 
 
 def build_report(path: Path, query: str, answer_text: str, sources: list[dict],
-                 model_label: str) -> Path:
+                 model_label: str, reading: list[dict] | None = None, scholars: dict | None = None) -> Path:
     doc = Document()
     style = doc.styles["Normal"]
     style.font.name = "Cambria"
@@ -47,6 +48,13 @@ def build_report(path: Path, query: str, answer_text: str, sources: list[dict],
 
     doc.add_heading("Answer", level=1)
     _add_markdown(doc, answer_text)
+
+    if scholars:
+        doc.add_heading("What scholars say", level=1)
+        doc.add_paragraph().add_run("From the researcher's own articles. These are modern interpretations, not the Sanskrit texts.").italic = True
+        _add_markdown(doc, scholars["text"])
+        for i, r in enumerate(scholars["used"], 1):
+            doc.add_paragraph(f"[A{i}] {reference(r)}")
 
     doc.add_heading("Sources", level=1)
     for i, r in enumerate(sources, 1):
@@ -72,6 +80,12 @@ def build_report(path: Path, query: str, answer_text: str, sources: list[dict],
             p.add_run("; ".join(r["variant_notes"]))
         e = doc.add_paragraph()
         e.add_run(f"Edition: {r['edition']}").italic = True
+
+    if reading:
+        doc.add_heading("Further reading", level=1)
+        doc.add_paragraph().add_run("Titles from the bibliography of Dominik Wujastyk. VaidyaBot has not read these works.").italic = True
+        for r in reading:
+            doc.add_paragraph(r["citation"] + (f" {r['url']}" if r["url"] and r["url"] not in r["citation"] else ""), style="List Bullet")
 
     path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(path)

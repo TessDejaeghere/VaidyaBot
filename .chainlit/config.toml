@@ -56,8 +56,8 @@ reaction_on_message_received = false
 
 # Authorize users to spontaneously upload files with messages
 [features.spontaneous_file_upload]
-    # uitgeschakeld: de pijplijn verwerkt geen bijlagen; voorkomt verwarring
-    enabled = false
+    # alleen pdf's, voor "My articles" (rag/articles.py); de online demo zet dit uit
+    enabled = true
     # Define accepted file types using MIME types
     # Examples:
     # 1. For specific file types:
@@ -67,9 +67,9 @@ reaction_on_message_received = false
     # 3. For specific file extensions:
     #    accept = { "application/octet-stream" = [".xyz", ".pdb"] }
     # Note: Using "*/*" is not recommended as it may cause browser warnings
-    accept = ["*/*"]
-    max_files = 20
-    max_size_mb = 500
+    accept = { "application/pdf" = [".pdf"] }
+    max_files = 10
+    max_size_mb = 50
 
 [features.audio]
     # Enable audio features

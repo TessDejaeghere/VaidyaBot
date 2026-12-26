@@ -18,10 +18,12 @@ USER_DATA = Path(os.environ.get("VAIDYABOT_USER_DATA", "").strip().strip('"') or
 HISTORY_DB = USER_DATA / "history.db"
 CORRECTIONS = USER_DATA / "corrections" / "corrections.jsonl"
 FEEDBACK = USER_DATA / "feedback" / "feedback.jsonl"
+NOTES = USER_DATA / "notes" / "notes.jsonl"
+ARTICLES = USER_DATA / "articles"  # met de pdf's; te groot voor de dagelijkse kopie
 TERMS = USER_DATA / "lexicon_additions.jsonl"
 EXPORTS = USER_DATA / "exports"
 BACKUPS = USER_DATA / "backups"
-USER_FILES = (HISTORY_DB, CORRECTIONS, FEEDBACK, TERMS)
+USER_FILES = (HISTORY_DB, CORRECTIONS, FEEDBACK, NOTES, TERMS)
 KEEP_BACKUPS = 14
 
 

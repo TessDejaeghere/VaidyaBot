@@ -3,7 +3,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 
-from . import followup, local_llm
+from . import followup, local_llm, notes
 from .halves import split_translation, split_verse
 from .hints import hints
 from .openrouter import chat
@@ -204,13 +204,23 @@ def answer(query: str, searcher: Searcher, k: int = 8,
         step("understand")
         query, keep, extra = followup.rewrite(query, history, local=local)
     step("search")
-    sources, cost = find(query, searcher, k, works, commentators, "local" if local else None, step, use_hints=not local)
+    with ThreadPoolExecutor(1) as pool:  # de notities zoeken terwijl we in de teksten zoeken
+        job = pool.submit(notes.matching, query, searcher, "local" if local else None)
+        sources, cost = find(query, searcher, k, works, commentators, "local" if local else None, step, use_hints=not local)
+        mine = job.result()
     extra += cost
     if keep:  # passages waar de vervolgvraag over gaat, staan vooraan
         kept = [next((r for r in sources if r["id"] == i), None) or searcher.by_id(i) for i in keep]
         kept = [{"confidence": None, **r, "note": "from the previous answer"} for r in kept if r]
         ids = {r["id"] for r in kept}
         sources = kept + [r for r in sources if r["id"] not in ids][:max(k - len(kept), 2)]
+    pinned = {i: None for n in mine["passage"] for i in n["passages"]}
+    if works:
+        pinned = {i: None for i in pinned if i.split(".")[0] in works}
+    if pinned:  # door de onderzoeker bij zulke vragen gezet: altijd erbij, vooraan
+        have = {r["id"]: r for r in sources}
+        first = [have.get(i) or searcher.by_id(i) for i in pinned]
+        sources = [{"confidence": None, **r, "note": "added by you"} for r in first if r] + [r for r in sources if r["id"] not in pinned]
     if not sources:
         return {"answer": "No relevant passages found.", "sources": [], "cost": extra, "question": query}
     step("start" if local and not local_llm.running() else "read")
@@ -227,6 +237,7 @@ def answer(query: str, searcher: Searcher, k: int = 8,
                 {"role": "user", "content": f"SOURCE PASSAGES:\n\n{context}\n\n"
                  + (f"EARLIER IN THE CONVERSATION (context only, not a source):\n\n{followup.conversation(history, 1500)}\n\n"
                     if history and not local else "")
+                 + notes.as_prompt(mine)
                  + f"QUESTION: {query}"
                  + (f"\n(The researcher's own words: {asked})" if asked != query and not local else "")
                  + ("\n\nAnswer in ENGLISH (translate any Dutch), with the passage number [#n] after every statement." if local else "")}]
@@ -236,14 +247,14 @@ def answer(query: str, searcher: Searcher, k: int = 8,
         text, cost = chat(messages, model=model, max_tokens=10000, on_token=on_token)
 
     cited = {int(m) for m in re.findall(r"#(\d+)", " ".join(re.findall(r"\[#[^\]]*\]", text)))}
-    notes = []
+    warnings = []
     if unknown := sorted(n for n in cited if not 1 <= n <= len(read)):
-        notes.append(f"The answer refers to {', '.join(f'[#{n}]' for n in unknown)}, but the model was not given such a passage. "
+        warnings.append(f"The answer refers to {', '.join(f'[#{n}]' for n in unknown)}, but the model was not given such a passage. "
                      "Do not rely on those statements.")
     if not cited and "not found in the passages" not in text.lower():
-        notes.append("This answer contains no source references. Check it against the passages below.")
+        warnings.append("This answer contains no source references. Check it against the passages below.")
     if local and len(sources) > len(read):
-        notes.append(f"The open-source model read the first {len(read)} of the {len(sources)} passages below.")
+        warnings.append(f"The open-source model read the first {len(read)} of the {len(sources)} passages below.")
     for i, r in enumerate(sources, 1):
         r["cited"] = i in cited
     # buurverzen die het antwoord niet gebruikt, tonen we niet; de overige schuiven op naar een aansluitend nummer
@@ -251,8 +262,8 @@ def answer(query: str, searcher: Searcher, k: int = 8,
     number = {old: new for new, old in enumerate(shown, 1)}
     text = re.sub(r"\[#[^\]]*\]", lambda m: re.sub(r"#(\d+)", lambda d: f"#{number.get(int(d[1]), int(d[1]))}", m[0]), text)
     sources = [sources[i - 1] for i in shown]
-    return {"answer": text + "".join(f"\n\n*Note: {n}*" for n in notes), "sources": sources, "cost": cost + extra,
-            "question": query}
+    return {"answer": text + "".join(f"\n\n*Note: {n}*" for n in warnings), "sources": sources, "cost": cost + extra,
+            "question": query, "remarks": mine["rule"] + mine["remark"]}
 
 
 def export_rows(sources: list[dict]) -> list[dict]:
