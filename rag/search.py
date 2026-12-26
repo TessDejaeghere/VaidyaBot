@@ -10,11 +10,10 @@ import numpy as np
 
 from .corrections import apply_to_record, load_corrections
 from .feedback import load_feedback, load_query_vecs, save_query_vecs
-from .lexicon_extra import load_additions
+from .lexicon_extra import base_list, glossary, load_changes
 
 ROOT = Path(__file__).resolve().parent.parent
 INDEX = ROOT / "data" / "index_etexts"
-LEXICON = ROOT / "data" / "lexicon.json"
 LEXICON_NL = ROOT / "data" / "lexicon_nl.json"
 TRANSLATIONS = ROOT / "data" / "translations_en"
 PAIRS = ROOT / "data" / "compare"  # eTexts-vers <-> SARIT-vers
@@ -101,10 +100,9 @@ class Searcher:
         self._commentators = np.array([m[1] for m in meta])
         self._content = np.array([bool(m[2]) for m in meta])  # slotformules ("thus ends chapter …") nooit als bron
         self._space(backend)
-        self.lexicon = json.loads(LEXICON.read_text(encoding="utf-8"))
+        self.base_lexicon = base_list()
         self.lexicon_nl = json.loads(LEXICON_NL.read_text(encoding="utf-8")) if LEXICON_NL.exists() else {}
-        for add in load_additions():
-            self.add_lexicon_entry(add["term"], add["variants"], add.get("nl", ""))
+        self.refresh_lexicon()
         self.use_reranker = use_reranker
         self.translations = load_translations()
         self.from_sarit = load_pairs()
@@ -172,18 +170,13 @@ class Searcher:
             (rec["work"], rec["section_n"], rec["chapter_n"], int(not rec["is_commentary"]), rec["last"], rec["first"])).fetchall()
         return [self._record(r) for r, in rows]
 
-    def add_lexicon_entry(self, term: str, variants: list[str], nl: str) -> None:
-        """Term van de onderzoeker live in het geheugen bijschrijven."""
-        self.lexicon.append({"term": term, "variants": variants, "loose": loose(term),
-                             "glosses_en": [], "attested": False, "source": "onderzoeker"})
-        if nl:
-            self.lexicon_nl[term] = nl
-
-    def remove_lexicon_entry(self, term: str) -> None:
-        """Alleen eigen toevoegingen zijn verwijderbaar; het originele glossarium blijft vast."""
-        self.lexicon = [e for e in self.lexicon
-                        if not (e.get("source") == "onderzoeker" and e["term"] == term)]
-        self.lexicon_nl.pop(term, None)
+    def refresh_lexicon(self) -> None:
+        """Glossarium met de wijzigingen van de onderzoeker; ongewijzigde termen blijven precies zoals ze zijn."""
+        base, changed = {e["term"]: e for e in self.base_lexicon}, load_changes()
+        self.lexicon = [base[r["id"]] if r["status"] == "list" else
+                        {"term": r["term"], "variants": r["variants"], "loose": loose(r["term"]), "glosses_en": [r["description"]]}
+                        for r in glossary(self.base_lexicon) if r["status"] != "hidden"]
+        self._changed_terms = set(changed)
 
     # -- query expansion -----------------------------------------------------
     def expand_query(self, query: str) -> list[str]:
@@ -195,7 +188,7 @@ class Searcher:
         for e in self.lexicon:
             hit = e["loose"] and e["loose"] in q_loose
             if not hit:
-                glosses = " ".join(e["glosses_en"]) + " " + self.lexicon_nl.get(e["term"], "")
+                glosses = " ".join(e["glosses_en"]) + " " + ("" if e["term"] in self._changed_terms else self.lexicon_nl.get(e["term"], ""))
                 gloss_words = set(re.findall(r"[a-z]+", fold(glosses)))
                 # gloss overlap on >=1 informative word (len>3) from the query
                 hit = any(w in gloss_words for w in q_words if len(w) > 3)

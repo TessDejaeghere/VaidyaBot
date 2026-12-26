@@ -171,3 +171,6 @@ img[alt^="Avatar"], .message-avatar img {
 .vb-15 { width: 15%; } .vb-30 { width: 30%; } .vb-50 { width: 50%; } .vb-65 { width: 65%; } .vb-80 { width: 80%; }
 @keyframes vb-shine { from { background-position: 100% 0; } to { background-position: -150% 0; } }
 @media (prefers-reduced-motion: reduce) { .vb-fill { animation-duration: 6s; } }
+
+/* Het ontwerp is op licht gemaakt; in de donkere stand is de tekst onleesbaar. */
+#theme-toggle { display: none; }

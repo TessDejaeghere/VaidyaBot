@@ -144,7 +144,7 @@ cot = "full"
 
 # Specify a CSS file that can be used to customize the user interface.
 # The CSS file can be served from the public directory or via an external link.
-custom_css = "/public/custom.css?v=2"  # nummer ophogen na een wijziging, anders toont de browser de oude
+custom_css = "/public/custom.css?v=3"  # nummer ophogen na een wijziging, anders toont de browser de oude
 
 # Specify additional attributes for a custom CSS file
 # custom_css_attributes = "media=\"print\""

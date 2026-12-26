@@ -7,6 +7,7 @@ import re
 import sqlite3
 import sys
 import threading
+import time
 from pathlib import Path
 
 import chainlit as cl
@@ -16,13 +17,12 @@ from chainlit.data.sql_alchemy import SQLAlchemyDataLayer
 from chainlit.server import app as web
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from rag import articles, compare, literature, local_llm, notes, paths, update  # noqa: E402
+from rag import articles, compare, lexicon_extra, literature, local_llm, notes, paths, update  # noqa: E402
 from rag.grammar import analysis  # noqa: E402
 from rag.halves import split_translation, split_verse  # noqa: E402
 from rag.answer import LOCAL_MODEL, answer, citation, origin_note, export_rows, kind, translation  # noqa: E402
 from rag.corrections import FIELDS, apply_to_record, save_correction  # noqa: E402
 from rag.feedback import save_feedback  # noqa: E402
-from rag.lexicon_extra import load_additions, retract_addition, save_addition  # noqa: E402
 from rag import openrouter  # noqa: E402
 from rag.report import build_report  # noqa: E402
 from rag.search import Searcher  # noqa: E402
@@ -231,6 +231,15 @@ async def _key_panel(status: str) -> None:
     await cl.Message("", elements=[cl.CustomElement(name="SleutelPaneel", props={"status": status}, display="inline")]).send()
 
 
+async def _name_thread(name: str) -> None:
+    """Een gesprek dat met een knop begint, heet anders in de zijbalk naar de interne knopnaam; de eerste vraag geeft het zijn echte naam."""
+    if not cl.user_session.get("last_query") and not cl.user_session.get("button_name"):
+        cl.user_session.set("button_name", True)
+        await asyncio.sleep(0.4)  # Chainlit schrijft tegelijk de knopnaam weg; de laatste wint
+        await cl.context.emitter.init_thread(name)
+        await asyncio.sleep(1)  # de pagina springt nu naar het gesprek en sluit daarbij het zijpaneel
+
+
 @cl.action_callback("set_key")
 async def on_set_key(action: cl.Action) -> None:
     await _key_panel("A key is already saved. Paste a new one to replace it." if openrouter.has_key()
@@ -326,10 +335,7 @@ async def start() -> None:
         "Type **export** to save the latest results as an Excel file."
         "\n\nIn the settings (the gear icon in the message box) you choose which works and **which commentators** to search"
         + (", and whether to use an online model or an open-source model on this computer." if local_llm.available() else "."),
-        actions=[cl.Action(name="add_term", payload={},
-                           label="➕ Add a term to the glossary"),
-                 cl.Action(name="list_terms", payload={},
-                           label="📖 My terms"),
+        actions=[cl.Action(name="open_glossary", payload={}, label="📖 Glossary"),
                  cl.Action(name="list_notes", payload={}, label="📝 My notes")]
         + ([] if DEMO_PASSWORD else [cl.Action(name="list_articles", payload={}, label="📚 My articles")])
         + ([cl.Action(name="open_compare", payload={}, label="🔍 Compare text versions")]
@@ -564,9 +570,8 @@ async def on_open_compare(action: cl.Action) -> None:
     section = p.get("section") if p.get("section") in sections else next(iter(sections))
     ch = p.get("chapter") if p.get("chapter") in sections[section] else sections[section][0]
     await _show_chapter(work, section, ch)
-    if not p.get("browse") and not cl.user_session.get("last_query"):
-        # anders heet het gesprek in de zijbalk naar de interne knopnaam
-        await cl.context.emitter.init_thread("Compare text versions")
+    if not p.get("browse"):
+        await _name_thread("Compare text versions")
 
 
 @cl.action_callback("compare_source")
@@ -613,111 +618,45 @@ async def on_open_source(action: cl.Action) -> None:
     await cl.ElementSidebar.set_title(f"Source #{i} — {short_name(r['work'], r['commentator'])}, {r['section']} {r['chapter_n']}.{r['passage']}")
 
 
-def _term_prompt(stap: int, data: dict, huidig: dict | None) -> str:
-    """Promptteksten van de 3-staps termflow (via het gewone invoerveld)."""
-    if stap == 1:
-        hint = f" (now: *{huidig['term']}*)" if huidig else " (IAST or anglicised, e.g. *asrigdara*)"
-        return f"**1/3** — Which Sanskrit term?{hint}\n\n*Type **stop** to cancel.*"
-    if stap == 2:
-        hint = f" (now: *{', '.join(huidig['variants'])}*)" if huidig else ""
-        return (f"**2/3** — Any spelling variants of *{data['term']}*, separated "
-                f"by commas (or **-** if there are none){hint}:")
-    hint = f" (now: “{huidig.get('nl', '')}”)" if huidig else " (e.g. *excessive menstruation; menorrhagia*)"
-    return f"**3/3** — English description of *{data['term']}*{hint}:"
+# -- glossarium in het zijpaneel (rag/lexicon_extra.py) -------------------------
+@cl.action_callback("open_glossary")
+async def on_open_glossary(action: cl.Action) -> None:
+    await _name_thread("Glossary")
+    cl.user_session.set("glossary_open", False)
+    # De paginasprong van een nieuw gesprek kan het paneel weer sluiten. Het paneel meldt zelf dat het open staat; blijft dat uit, dan opnieuw.
+    for _ in range(3):
+        el = cl.CustomElement(name="GlossariumPaneel", props={"rows": lexicon_extra.glossary(lexicon_extra.base_list())}, display="inline")
+        await cl.ElementSidebar.set_elements([el], key=f"glossarium-{time.time()}")
+        await cl.ElementSidebar.set_title("Glossary")
+        await asyncio.sleep(1.5)
+        if cl.user_session.get("glossary_open"):
+            break
 
 
-async def _term_flow_input(tekst: str) -> None:
-    """Verwerkt één invoer van de lopende termflow."""
-    flow = cl.user_session.get("term_flow")
-    if tekst.strip().lower() in ("stop", "annuleer", "cancel"):
-        cl.user_session.set("term_flow", None)
-        await cl.Message("Cancelled; no term was added or changed.").send()
-        return
-    stap, data, huidig = flow["stap"], flow["data"], flow["huidig"]
-    if stap == 1:
-        data["term"] = tekst.strip()
-        flow["stap"] = 2
-    elif stap == 2:
-        data["variants"] = ([] if tekst.strip() == "-" else
-                            [x.strip() for x in tekst.split(",") if x.strip()])
-        flow["stap"] = 3
-    else:
-        data["nl"] = tekst.strip()
-        cl.user_session.set("term_flow", None)
-        await asyncio.to_thread(get_searcher)  # kan nog aan het laden zijn
-        if huidig:  # wijziging: oude term intrekken
-            retract_addition(huidig["term"])
-            get_searcher().remove_lexicon_entry(huidig["term"])
-        rec = save_addition(data["term"], data["variants"], data["nl"])
-        get_searcher().add_lexicon_entry(data["term"], rec["variants"], data["nl"])
-        await _bevestig_term(data["term"], rec, data["nl"],
-                             "has been changed" if huidig else "has been added to your glossary")
-        return
-    cl.user_session.set("term_flow", flow)
-    await cl.Message(_term_prompt(flow["stap"], data, huidig)).send()
+@cl.action_callback("glossary_opened")
+async def on_glossary_opened(action: cl.Action) -> None:
+    cl.user_session.set("glossary_open", True)
 
 
-async def _start_term_flow(huidig: dict | None) -> None:
-    flow = {"stap": 1, "data": {}, "huidig": huidig}
-    cl.user_session.set("term_flow", flow)
-    await cl.Message(_term_prompt(1, {}, huidig)).send()
+async def _refresh_terms() -> None:
+    """De zoekmachine kan nog aan het laden zijn; het venster wacht daar niet op."""
+    (await asyncio.to_thread(get_searcher)).refresh_lexicon()
 
 
-async def _bevestig_term(term: str, rec: dict, nl: str, actie: str) -> None:
-    s = get_searcher()
-    expansions = s.expand_query(nl or term)
-    proef = f"\n\nTest: a question containing “{nl.split(';')[0].strip()}” now also searches for " \
-            f"*{', '.join(expansions[:8])}*." if nl and expansions else ""
-    await cl.Message(
-        f"✓ **{term}** {actie} "
-        f"(spellings: {len(rec['variants'])}"
-        + (f", description: “{nl}”" if nl else "") + ")."
-        + proef +
-        "\n\nYour terms are kept separate from the original glossary and can always be "
-        "undone via **📖 My terms**.").send()
-
-
-@cl.action_callback("add_term")
-async def on_add_term(action: cl.Action) -> None:
-    await _start_term_flow(None)
-
-
-@cl.action_callback("list_terms")
-async def on_list_terms(action: cl.Action) -> None:
-    adds = load_additions()
-    if not adds:
-        await cl.Message("You have not added any terms yet. "
-                         "Use **➕ Add a term to the glossary**.").send()
-        return
-    regels = "\n".join(
-        f"- **{a['term']}** — {a.get('nl') or '(no description)'} "
-        f"*(variants: {', '.join(a['variants'])})*" for a in adds)
-    acties = []
-    for a in adds:
-        acties.append(cl.Action(name="edit_term", payload={"term": a["term"]},
-                                label=f"✏️ edit {a['term']}"))
-        acties.append(cl.Action(name="delete_term", payload={"term": a["term"]},
-                                label=f"🗑 delete {a['term']}"))
-    await cl.Message(f"Your own glossary terms ({len(adds)}):\n\n{regels}",
-                     actions=acties).send()
-
-
-@cl.action_callback("edit_term")
-async def on_edit_term(action: cl.Action) -> None:
-    oud = next((a for a in load_additions() if a["term"] == action.payload["term"]), None)
-    if not oud:
-        return
-    await _start_term_flow(oud)
-
-
-@cl.action_callback("delete_term")
-async def on_delete_term(action: cl.Action) -> None:
-    term = action.payload["term"]
-    retract_addition(term)
-    await asyncio.to_thread(get_searcher)
-    get_searcher().remove_lexicon_entry(term)
-    await cl.Message(f"🗑 **{term}** has been removed from your glossary. "
-                     "(The history is kept; you can always add it again.)").send()
+@cl.action_callback("glossary_change")
+async def on_glossary_change(action: cl.Action) -> dict:
+    p, base = action.payload, lexicon_extra.base_list()
+    try:
+        if p["do"] == "save":
+            lexicon_extra.save_term(base, p["term"], p["variants"], p["description"], p.get("id") or "")
+        elif p["do"] == "delete":
+            lexicon_extra.delete_term(base, p["id"])
+        elif p["do"] == "restore":
+            lexicon_extra.restore_term(p["id"])
+    except ValueError as e:
+        return {"error": str(e)}
+    _background(_refresh_terms())
+    return {"rows": lexicon_extra.glossary(base)}
 
 
 # -- notities: gemiste passages en bijsturingen (rag/notes.py) ----------------
@@ -753,8 +692,7 @@ async def on_add_note(action: cl.Action) -> None:
 @cl.action_callback("list_notes")
 async def on_list_notes(action: cl.Action) -> None:
     await _note_panel("list", notes=await cl.make_async(_note_rows)())
-    if not cl.user_session.get("last_query"):
-        await cl.context.emitter.init_thread("My notes")
+    await _name_thread("My notes")
 
 
 @cl.action_callback("note_lookup")
@@ -810,8 +748,7 @@ async def _article_panel(panel: str | None = None) -> None:
 async def on_list_articles(action: cl.Action) -> None:
     if not DEMO_PASSWORD:
         await _article_panel()
-        if not cl.user_session.get("last_query"):
-            await cl.context.emitter.init_thread("My articles")
+        await _name_thread("My articles")
 
 
 @cl.action_callback("article_add")
@@ -962,12 +899,8 @@ async def main(message: cl.Message) -> None:
             await _key_panel("VaidyaBot needs a key to make articles searchable.")
         if not query:
             await _article_panel()
-            if not cl.user_session.get("last_query"):
-                await cl.context.emitter.init_thread("My articles")
+            await _name_thread("My articles")
             return
-    if cl.user_session.get("term_flow"):
-        await _term_flow_input(query)
-        return
     if query.lower() in ("exporteer", "export", "exporteren"):
         await do_export()
         return
@@ -976,6 +909,9 @@ async def main(message: cl.Message) -> None:
         await do_correction(int(m.group(1)))
         return
 
+    if cl.user_session.get("button_name"):
+        cl.user_session.set("button_name", False)
+        await cl.context.emitter.init_thread(query)
     settings = cl.user_session.get("settings") or {}
     works = BOOKS.get(settings.get("boek"), BRHATTRAYI)
     choices = models()
