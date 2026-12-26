@@ -1,15 +1,19 @@
 """Answer generation with strict source citation: online via OpenRouter, or with an open-source model on this computer."""
 import re
+from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
 
 from . import followup, local_llm
+from .hints import hints
 from .openrouter import chat
 from .search import Searcher, fold
-from .works import NAMES, WORKS, name_of
+from .works import ABBREVIATIONS, BRHATTRAYI, COMMENTATOR_NAMES, NAMES, name_of
 
 ANSWER_MODEL = "anthropic/claude-sonnet-4.5"
 LOCAL_MODEL = "local"
 # Een klein model op een gewone laptop: minder en kortere bronnen, zonder het Sanskriet (dat kost veel tijd om te lezen).
 LOCAL_SOURCES, LOCAL_CHARS = 5, 1200
+ROOT_SHARE, ROOT_PER_WORK, COMPARE_EXTRA = 0.5, 5, 5  # plaatsen voor verzen; bij vergelijken: per werk, en daarnaast de beste overige
 NEIGHBOUR_CHARS = 1500  # een langer buurstuk (proza) kost te veel; het Sanskriet en de vertaling samen
 
 SYSTEM = """You are a philological research assistant for the classical Ayurvedic works \
@@ -21,7 +25,8 @@ STRICT RULES:
 of Ayurveda, even if you think you know the answer.
 2. Cite the source of EVERY statement as [#n] (the passage number). Several sources: [#1][#3].
 3. If the passages do not contain the answer, say so explicitly: "This is not found in the \
-passages provided." You may mention which passages are indirectly relevant.
+passages provided." You may mention which passages are indirectly relevant. You only see a selection: never conclude \
+that a work does not discuss something, only that it is not in the passages found.
 4. The translations are PROPOSED machine translations and contain mistakes; when in doubt, follow \
 the Sanskrit, and say so if the two differ on a point that matters.
 5. Distinguish the root text (mūla) from the commentaries, and name the \
@@ -29,7 +34,32 @@ commentator whose view you report.
 6. Always answer in clear English, concisely and in a scholarly tone, whatever the language of the \
 question or the passages. Give Sanskrit terms in IAST.
 7. Passages marked "directly before/after [#n]" are the verses next to a found passage. Use and cite them only where they help to answer the question.
-8. An earlier part of the conversation may be included. It only shows what the question refers to; it is NOT a source. Everything you state must come from the passages given now, with their numbers."""
+8. An earlier part of the conversation may be included. It only shows what the question refers to; it is NOT a source. Everything you state must come from the passages given now, with their numbers.
+9. "The three compendia" are the Carakasaṃhitā, the Suśrutasaṃhitā and the Aṣṭāṅgahṛdaya. When works are compared, treat \
+each of them, say what each root text states, and do not present a commentator's view as the root text's.
+10. Do not equate an ancient condition with a modern diagnosis (such as syphilis): at most say it may correspond to it.
+11. In some verses the Sanskrit is marked (A) and (B). (A) is the last half of a sentence that began in the preceding verse and belongs to the \
+subject of that verse; (B) begins a new statement, which is often completed only in (A) of the following verse: the name of a condition, for example, \
+may stand there. The translation wrongly runs them together. Never apply what (A) says to the subject of (B): \
+if the preceding verse is not among the passages, leave (A) out. The marks are for you only: never write "(A)", "(B)" or anything about how a \
+translation is divided in your answer.
+
+TERMINOLOGY, set by the researcher. This is about wording and interpretation; it is not a source and needs no citation. \
+Many of the translations do not follow it yet: then use the researcher's term yourself, without commenting on the translation. Also inside quotations: put the researcher's term \
+in square brackets instead of the word in the translation.
+- napuṃsaka, ṣaṇḍha, klība and tṛtīyā prakṛti as a kind of person: "third-gender person", with the Sanskrit term. Never "hermaphrodite", \
+"eunuch" or "neuter". Where klība or klaibya is about potency, "impotent" and "impotence" are right.
+- ṛtu is ambiguous: the recurring period can mean the menstruation itself or the fertile days after it. The \
+translations often write "fertile period" where the menstruation is meant (for example bleeding "outside the ṛtu", anṛtau, is bleeding outside \
+the menses). Decide from the passage which is meant and say so; if it is unclear, say that.
+- ārtava, rajas, śoṇita, rakta: menstrual blood, or the woman's own contribution to conception. The texts do not always separate the two. Keep the \
+Sanskrit term, say which sense the passage has, and do not turn menstrual blood into a female "seed" unless the text says bīja.
+- Sex of the child: the determining factors are the day of the cycle and the proportion of the man's seed to the woman's contribution. The shape \
+of the embryo or signs in the mother only let one recognise the sex; they do not determine it.
+- Menstruation declines "from the fiftieth year"; do not write that it stops at fifty. For jarā and "ripened by age" write "advanced age", \
+never "senile".
+- basti: say which kind is meant, uttarabasti (through the urethra or into the vagina and uterus) or the rectal enema.
+- raktagulma: a mass in the abdomen or uterus that resembles a pregnancy; it is not a pregnancy."""
 
 SYSTEM_LOCAL = """You answer questions about classical Ayurvedic texts using ONLY the numbered passages you are given.
 Rules:
@@ -37,6 +67,7 @@ Rules:
 - Use nothing that is not in the passages. If they do not answer the question, write only: "This is not found in the passages provided."
 - If you name a work, copy its name from the heading of that same passage.
 - Do not combine passages into a claim that no single passage makes.
+- Call a napuṃsaka or ṣaṇḍha a "third-gender person", not a hermaphrodite, eunuch or neuter.
 - Write in English, at most 200 words. Some passages are in Dutch: translate what you use."""
 
 
@@ -63,11 +94,24 @@ def origin_note(r: dict) -> str:
     return r.get("note") or ""
 
 
+def _halves(r: dict) -> str:
+    """De eTexts zetten het slot van het vorige vers vaak vooraan, gesloten met |21| midden in vers 21; dat markeren we voor het model."""
+    m = None if r["is_commentary"] else re.match(r"(.{12,}?\S)\s*\|?\s*\|\s*(\d+)\s*\|\s*(?!\|)\|?\s*(\S.{12,})", r["text_iast"], flags=re.S)
+    if not m or m[2] != re.sub(r"~\d+$", "", str(r["passage"])):
+        return r["text_iast"]
+    return f"(A) {m[1]} | (B) {m[3].lstrip('| ')}"
+
+
 def _context_block(i: int, r: dict) -> str:
     text, lang = translation(r)
-    tr = f"\nTranslation ({'English' if lang == 'en' else 'Dutch'}, proposed): {text}" if text else ""
+    sanskrit, caution = _halves(r), ""
+    if sanskrit != r["text_iast"]:
+        before = f' — "{r["before"]}" —' if r.get("before") else ""
+        caution = (f"; CAUTION: its first part renders (A), the END OF THE PRECEDING VERSE{before} so it says nothing about the condition in the rest; "
+                   "its last part renders (B), which may continue in the next verse")
+    tr = f"\nTranslation ({'English' if lang == 'en' else 'Dutch'}, proposed{caution}): {text}" if text else ""
     beside = f", {r['beside']}" if r.get("beside") else ""
-    return f"[#{i}] {citation(r)} ({kind(r)}{beside})\nSanskrit: {r['text_iast']}{tr}"
+    return f"[#{i}] {citation(r)} ({kind(r)}{beside})\nSanskrit: {sanskrit}{tr}"
 
 
 def _short_block(i: int, r: dict) -> str:
@@ -88,21 +132,53 @@ def _neighbours(sources: list[dict], searcher: Searcher) -> list[dict]:
     return out
 
 
-def _named_works(query: str, sources: list[dict], searcher: Searcher, k: int, works: list[str] | None, how: dict) -> list[dict]:
-    """Noemt de vraag een werk of auteur, dan komt minstens een deel van de passages daaruit."""
-    named = [w for w, name in NAMES.items() if re.search(name, fold(query)) and (works is None or w in works)]
-    if not named or len(named) == len(works or WORKS) or works and len(works) == 1:
-        return sources
-    need = max(2, round(0.7 * k / len(named)))
-    chosen, place = [], {}
-    for w in named:
-        have = [r for r in sources if r["work"] == w]
-        found = have if len(have) >= need else searcher.search(query, k=need, works=[w], **how)
-        place |= {r["id"]: i for i, r in enumerate(found)}
-        chosen += found
-    ids = {r["id"] for r in chosen}
-    chosen += [r for r in sources if r["id"] not in ids][:max(0, k - len(chosen))]
-    return sorted(chosen, key=lambda r: place.get(r["id"], k))[:max(k, need * len(named))]
+def named_works(query: str) -> list[str]:
+    """Werken die de vraag noemt: bij naam, met een afkorting (SS, CS, AHS) of samen als "the three compendia"."""
+    q = fold(query)
+    if re.search(r"b[r]?r?i?hat ?tra[iy]|(?:three|3|major|great) (?:classical |major |great |ayurvedic )*(?:compendia|treatises|works|texts|samhitas)|drie (?:werken|teksten|compendia)", q):
+        return list(BRHATTRAYI)
+    return [w for w, name in NAMES.items() if re.search(name, q) or re.search(ABBREVIATIONS.get(w, r"(?!)"), query)]
+
+
+def find(query: str, searcher: Searcher, k: int = 8, works: list[str] | None = None, commentators: list[str] | None = None,
+         backend: str | None = None, on_step=None, use_hints: bool = True) -> tuple[list[dict], float]:
+    """(passages, kosten). Een deel van de plaatsen is voor de verzen zelf: anders verdringen de commentaren ze.
+    Noemt de vraag meerdere werken, dan krijgt elk werk eigen plaatsen (gemeten met scripts/eval_coverage.py)."""
+    terms, wording, cost = [], "", 0.0
+    if use_hints:
+        with ThreadPoolExecutor(1) as pool:
+            pool.submit(searcher.query_vec, query, backend)  # intussen al klaarzetten; een fout komt bij het zoeken zelf naar boven
+            terms, wording, cost = hints(query)
+    how = {"backend": backend, "terms": terms, "wording": wording}
+    named = [w for w in named_works(query) if works is None or w in works]
+    scope = named or works
+
+    if not use_hints:  # offline: de zoeklijsten zijn zwakker, dus daar beslist de rangschikker (zoals gemeten met eval_ranking.py)
+        how["commentators"] = commentators
+        if len(named) > 1:
+            columns = [searcher.search(query, k=3, works=[w], on_step=on_step, **how) for w in named]
+            return [r for row in zip_longest(*columns) for r in row if r], cost
+        return searcher.search(query, k=k, works=scope, on_step=on_step, **how), cost
+
+    def verses(n: int, only: list[str] | None) -> list[dict]:
+        return searcher.search(query, k=n, works=only, commentators=[], rerank=False, **how)
+
+    if len(named) > 1:  # vergelijken
+        columns = [verses(ROOT_PER_WORK, [w]) for w in named]
+        extra = COMPARE_EXTRA
+    elif re.search(COMMENTATOR_NAMES, fold(query)):  # gevraagd naar een commentator: geen voorrang voor de verzen
+        columns, extra = [], k
+    else:
+        columns = [verses(round(k * ROOT_SHARE), scope)]
+        extra = k + 2 - len(columns[0])
+    root = [r for row in zip_longest(*columns) for r in row if r]
+    ids = {r["id"] for r in root}
+    # zonder zoekhulp: zo blijft altijd ook staan wat de vraag zelf vindt, hoe de hulp ook uitvalt
+    ranked = searcher.search(query, k=k, works=scope, commentators=commentators, backend=backend, on_step=on_step)
+    rest = [r for r in ranked if r["id"] not in ids][:extra]
+    if len(named) > 1:  # per werk bij elkaar, zodat het model ze niet verwisselt
+        return sorted(root + rest, key=lambda r: named.index(r["work"])), cost
+    return [r for row in zip_longest(root, rest) for r in row if r], cost
 
 
 def answer(query: str, searcher: Searcher, k: int = 8,
@@ -116,9 +192,8 @@ def answer(query: str, searcher: Searcher, k: int = 8,
         step("understand")
         query, keep, extra = followup.rewrite(query, history, local=local)
     step("search")
-    how = {"commentators": commentators, "backend": "local" if local else None}
-    sources = searcher.search(query, k=k, works=works, on_step=step, **how)
-    sources = _named_works(query, sources, searcher, k, works, how)
+    sources, cost = find(query, searcher, k, works, commentators, "local" if local else None, step, use_hints=not local)
+    extra += cost
     if keep:  # passages waar de vervolgvraag over gaat, staan vooraan
         kept = [next((r for r in sources if r["id"] == i), None) or searcher.by_id(i) for i in keep]
         kept = [{"confidence": None, **r, "note": "from the previous answer"} for r in kept if r]
@@ -132,6 +207,10 @@ def answer(query: str, searcher: Searcher, k: int = 8,
     if not local:  # een klein model op een laptop zou hier te lang over lezen
         sources = sources + _neighbours(sources, searcher)
     read = sources[:LOCAL_SOURCES] if local else sources
+    if not local:
+        for r in read:
+            if _halves(r) != r["text_iast"]:
+                r["before"] = next((translation(x)[0] for where, x in searcher.neighbours(r) if where == "before" and translation(x)[0]), "")[:400]
     context = "\n\n".join((_short_block if local else _context_block)(i, r) for i, r in enumerate(read, 1))
     messages = [{"role": "system", "content": SYSTEM_LOCAL if local else SYSTEM},
                 {"role": "user", "content": f"SOURCE PASSAGES:\n\n{context}\n\n"

@@ -3,7 +3,7 @@ import json
 import re
 import sqlite3
 import unicodedata
-from functools import cached_property
+from functools import cached_property, lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -243,6 +243,10 @@ class Searcher:
 
         return [top_list(m) for m in (emb, emb_tr) if m is not None]
 
+    def query_vec(self, query: str, backend: str | None = None) -> np.ndarray:
+        return self._query_vec(query, backend or self.backend)
+
+    @lru_cache(maxsize=256)  # één vraag wordt per werk opnieuw gezocht  # noqa: B019: er is maar één Searcher
     def _query_vec(self, query: str, backend: str) -> np.ndarray:
         if backend == "openai":
             from .openrouter import embed
@@ -289,14 +293,20 @@ class Searcher:
 
     # -- fusion + rerank -----------------------------------------------------
     def search(self, query: str, k: int = 8, pool: int = 50,
-               works: list[str] | None = None, commentators: list[str] | None = None, backend: str | None = None, on_step=None) -> list[dict]:
-        """works: sleutels uit works.WORKS, None = alle. commentators: welke commentaren meedoen, None = alle, [] = geen."""
+               works: list[str] | None = None, commentators: list[str] | None = None, backend: str | None = None, on_step=None,
+               terms: list[str] | None = None, wording: str = "", rerank: bool = True) -> list[dict]:
+        """works: sleutels uit works.WORKS, None = alle. commentators: welke commentaren meedoen, None = alle, [] = geen.
+        terms, wording: zoekhulp uit hints.py. rerank=False: enkel de zoeklijsten samen."""
         backend = backend or self.backend
         expansions = self.expand_query(query)
         qv = self._query_vec(query, backend)
         mask = self._mask(works, commentators)
         dense = self.dense(query, pool, qv=qv, backend=backend, mask=mask)
         ranked_lists = [self.bm25(query, expansions, pool, mask)] + dense
+        if terms:
+            ranked_lists.append(self.bm25("", [fold(t) for t in terms], pool, mask))
+        extra = self.dense(wording, pool, backend=backend, mask=mask) if wording else []
+        ranked_lists += extra
         rrf: dict[int, float] = {}
         for lst in ranked_lists:
             for rank, (rowid, _) in enumerate(lst):
@@ -313,10 +323,11 @@ class Searcher:
                 rrf[row[0]] -= FEEDBACK_BOOST
         candidates = sorted(rrf, key=rrf.get, reverse=True)
 
-        recs = [self._record(r) for r in candidates]
-        recs = recs[:max(k * 3, 24)] if self.use_reranker else recs[:k]
+        use_reranker = self.use_reranker and rerank
+        recs = [self._record(r) for r in candidates[:max(k * 3, 24)]]
+        recs = recs[:max(k * 3, 24)] if use_reranker else recs[:k]
 
-        if self.use_reranker and recs:
+        if use_reranker and recs:
             if on_step:
                 on_step("rank")
             # rerank against the translation when available (cross-lingual
@@ -338,6 +349,8 @@ class Searcher:
                 # de rangschikker laat soms het juiste vers vallen: de plaats in de Engelse zoeklijst telt even zwaar mee
                 # (gemeten op 20 vragen, scripts/eval_ranking.py)
                 en = {rowid: i for i, (rowid, _) in enumerate(dense[1])}
+                for i, (rowid, _) in enumerate(extra[1] if extra else []):
+                    en[rowid] = min(i, en.get(rowid, 99))
                 place = {r["id"]: 1 / (10 + i) + 1 / (10 + en.get(r["rowid"], 99)) + {True: 0.03, False: -0.2}.get(fb.get(r["id"]), 0.0)
                          for i, r in enumerate(recs)}
                 recs.sort(key=lambda r: place[r["id"]], reverse=True)

@@ -27,6 +27,9 @@ NAMES = {
     "caraka": r"\b(?:caraka|charaka)", "sushruta": r"\bsus?h?ruta", "madhavanidana": r"\bmadhava",
     "astangahrdaya": r"\b(?:vagbhata|ash?tang)", "sarngadhara": r"\bsh?arngadhara",
 }
+COMMENTATOR_NAMES = r"\b(?:cakrapani|chakrapani|dalha[nṇ]a|dalhan|gayadasa|arunadatta|hemadri|vijayaraksita|srikanthadatta|vacaspati|adhamalla|kasirama|comment)"
+# zoals Jan ze schrijft; hoofdletters tellen
+ABBREVIATIONS = {"caraka": r"\bCS\b", "sushruta": r"\bSS\b", "astangahrdaya": r"\bAHS?\b"}
 
 
 SHORT = {"caraka": "Caraka", "sushruta": "Suśruta", "astangahrdaya": "Aṣṭāṅgahṛdaya", "madhavanidana": "Mādhava", "sarngadhara": "Śārṅgadhara"}
