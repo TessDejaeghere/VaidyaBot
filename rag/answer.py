@@ -106,7 +106,7 @@ def _whole_verse(r: dict, after: dict | None) -> dict | None:
     out = {"sanskrit": own[1] if own else r["text_iast"], "translation": own_en[1]}
     if tail and tail_en:
         out["sanskrit"] += f" {tail[0]}"
-        out["translation"] += f" {tail_en[0]}"
+        out["translation"] = f"{out['translation']} {tail_en[0]}".strip()  # leeg als het vers in zijn geheel vertaald is
     return out
 
 
@@ -137,6 +137,13 @@ def _lead(r: dict, searcher: Searcher, verses: int) -> str:
     return " ".join(lines)
 
 
+def _doubt(r: dict) -> str:
+    """De opmerking bij een twijfelachtige vertaling, behalve als de onderzoeker ze zelf verbeterd heeft."""
+    if {"translation", "en"} & set(r.get("corrected_fields") or []):
+        return ""
+    return next((f" [Doubtful translation: {c[6:]}]" for c in r.get("check") or [] if c.startswith("note: ")), "")
+
+
 def _context_block(i: int, r: dict) -> str:
     text, lang = translation(r)
     beside = f", {r['beside']}" if r.get("beside") else ""
@@ -144,8 +151,8 @@ def _context_block(i: int, r: dict) -> str:
     if r.get("lead"):
         head += f"\nLeads on from: {r['lead']}"
     if whole := r.get("whole"):
-        return f"{head}\nSanskrit: {whole['sanskrit']}\nTranslation (English, proposed): {_researchers_term(whole['translation'], whole['sanskrit'])}"
-    tr = f"\nTranslation ({'English' if lang == 'en' else 'Dutch'}, proposed): {_researchers_term(text, r['text_iast'])}" if text else ""
+        return f"{head}\nSanskrit: {whole['sanskrit']}\nTranslation (English, proposed): {_researchers_term(whole['translation'], whole['sanskrit'])}{_doubt(r)}"
+    tr = f"\nTranslation ({'English' if lang == 'en' else 'Dutch'}, proposed): {_researchers_term(text, r['text_iast'])}{_doubt(r)}" if text else ""
     return f"{head}\nSanskrit: {r['text_iast']}{tr}"
 
 

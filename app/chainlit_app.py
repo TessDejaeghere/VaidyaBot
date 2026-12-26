@@ -501,14 +501,19 @@ def _division(r: dict) -> list[dict]:
     """Voor het bronpaneel: welk deel van tekst en vertaling bij welk vers hoort, als de nummering midden in een zin valt."""
     near = dict(get_searcher().neighbours(r))
     own, own_en = split_verse(r), split_translation(r)
+    after = near.get("after")
+    tail = split_verse(after) if after else None
+    tail_en = split_translation(after) if tail else None
+    printed = f"printed at the start of {after['chapter_n']}.{after['passage']}" if after else ""
     out = []
     if own and own_en:
-        out = [{"what": "End of the preceding verse", "sanskrit": own[0], "translation": own_en[0]},
+        out = [{"what": "End of the preceding verse", "sanskrit": own[0], "translation": own_en[0] or "(translated with the preceding verse)"},
                {"what": "This verse", "sanskrit": own[1], "translation": own_en[1]}]
-    after = near.get("after")
-    if after and (tail := split_verse(after)) and (tail_en := split_translation(after)):
-        out.append({"what": f"Last part of this verse, printed at the start of {after['chapter_n']}.{after['passage']}",
-                    "sanskrit": tail[0], "translation": tail_en[0]})
+    if tail_en and not tail_en[0]:  # dit vers is in zijn geheel vertaald, met het slot erbij
+        out = out or [{"sanskrit": r["text_iast"], "translation": r["en"]}]
+        out[-1].update(what=f"This verse, complete; its last part is {printed}", sanskrit=f"{out[-1]['sanskrit']} {tail[0]}")
+    elif tail_en:
+        out.append({"what": f"Last part of this verse, {printed}", "sanskrit": tail[0], "translation": tail_en[0]})
     return out
 
 
@@ -530,6 +535,7 @@ def _panel_props(r: dict) -> dict:
         "webLink": r.get("web_link"),
         "edition": r["edition"],
         "check": bool(r.get("check")) and "translation" not in (r.get("corrected_fields") or []),
+        "checkNote": next((c[6:] for c in r.get("check") or [] if c.startswith("note: ")), None),
         "intro": " ".join(r.get("commentator_intro") or []) or None,
         "inserted": bool(r.get("inserted_from")),
         "isCommentary": r["is_commentary"],

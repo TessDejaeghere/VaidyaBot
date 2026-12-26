@@ -2,6 +2,9 @@
 
 split_verse() herkent ze aan dat teken. De vertaling is apart gesplitst (scripts/split_halves.py) en geldt alleen zolang de
 vertaling zelf niet gewijzigd is: na een correctie van de onderzoeker telt zijn tekst.
+
+Een deel van de verzen is later in zijn geheel vertaald, met het slot erbij (jobs/heel). Dan staat die vertaling bij het vers zelf en is
+"a" van het volgende vers leeg.
 """
 import hashlib
 import json

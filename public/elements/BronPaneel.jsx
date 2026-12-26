@@ -95,7 +95,7 @@ export default function BronPaneel() {
       {blok(props.lang === "en" || !nu.translation || (nu.corrected || []).includes("translation") ? "Proposed translation" : "Proposed translation (Dutch)",
             nu.translation || "(no translation available yet)", props.lang)}
       {props.check && (
-        <p className="text-xs mb-3" style={{ color: "#8a6d1a" }}>⚠ The automatic check marked this translation as doubtful. Please compare it with the Sanskrit.</p>
+        <p className="text-xs mb-3" style={{ color: "#8a6d1a" }}>⚠ {props.checkNote ? `This translation is doubtful. ${props.checkNote} (Remark made by machine; please compare it with the Sanskrit.)` : "The automatic check marked this translation as doubtful. Please compare it with the Sanskrit."}</p>
       )}
       {(props.division || []).length > 0 && !bewerkt.translation && !bewerkt.sanskrit && (
         <div className="mb-3">
