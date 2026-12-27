@@ -20,7 +20,7 @@ from rag.update import UPDATABLE, VERSION_FILE, local_version  # noqa: E402
 
 EXTRA = ("Start_VaidyaBot.bat", "scripts/build_release.py", "scripts/export_repo.py")
 SKIP = ("public/editions/",)  # pdf's van SARIT: zitten in het installatiepakket
-SECRET = re.compile(rb"sk-or-v1-[A-Za-z0-9]{8}|sk-(?:proj-)?[A-Za-z0-9_\-]{30}|hf_[A-Za-z0-9]{20}|gh[pousr]_[A-Za-z0-9]{20}|BEGIN [A-Z ]*PRIVATE KEY")
+SECRET = re.compile(rb"sk-or-v1-[A-Za-z0-9]{8}|sk-(?:proj-)?[A-Za-z0-9_\-]{30}|hf_[A-Za-z0-9]{20}|gh[pousr]_[A-Za-z0-9]{20}|github_pat_[A-Za-z0-9_]{20}|BEGIN [A-Z ]*PRIVATE KEY")
 OK_TYPES = {".py", ".jsx", ".css", ".js", ".json", ".toml", ".md", ".txt", ".bat", ".ps1", ".png", ".ico", ".svg"}
 
 

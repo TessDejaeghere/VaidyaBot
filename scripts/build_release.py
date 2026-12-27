@@ -29,7 +29,7 @@ SKIP = {"local_llm": ["config.json"]}
 COPY_FILES = ["chainlit.md", "data/annotations/words.db", "data/lexicon.json", "data/lexicon_iast.json", "data/lexicon_nl.json",
               "Start_VaidyaBot.bat", "requirements.txt", "scripts/release_versions.txt", "vaidyabot_version.json"]
 # Gegevens van de onderzoeker: horen nooit in een pakket, anders overschrijft een update zijn werk (zie rag/paths.py)
-PERSONAL = ["data/history.db", "data/history.db-wal", "data/history.db-shm", "data/corrections", "data/feedback", "data/notes", "data/articles",
+PERSONAL = ["data/history.db", "data/history.db-wal", "data/history.db-shm", "data/corrections", "data/feedback", "data/notes", "data/articles", "data/sharing",
             "data/lexicon_additions.jsonl", "data/exports", "data/backups", ".files"]
 
 SHORTCUT_PS1 = r"""# Eenmalig uitvoeren op de doelmachine: maakt de bureaubladsnelkoppeling.

@@ -14,11 +14,11 @@ from chainlit.logger import logger
 from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
-from rag import articles, compare, dictionary, lexicon_extra, literature, notes, openrouter, reference
+from rag import articles, compare, dictionary, lexicon_extra, literature, notes, openrouter, reference, share
 from rag.answer import citation, translation
 from rag.grammar import analysis
 
-VERSION = 4  # ophogen na een wijziging in public/pages, anders toont de browser de oude
+VERSION = 5  # ophogen na een wijziging in public/pages, anders toont de browser de oude
 SHELL = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>VaidyaBot</title><meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="/public/pages/pages.css?v={VERSION}"></head>
@@ -47,7 +47,7 @@ def register(web, get_searcher, demo: bool) -> None:
 
     @api.get("/menu", dependencies=login)
     def menu() -> list[str]:
-        return ["glossary", "notes"] + ([] if demo else ["articles"]) + (["compare"] if compare.available() else []) + ([] if demo else ["key"])
+        return ["glossary", "notes"] + ([] if demo else ["articles"]) + (["compare"] if compare.available() else []) + ([] if demo else ["share", "key"])
 
     # -- glossarium --
     def refresh_terms() -> None:
@@ -240,6 +240,24 @@ def register(web, get_searcher, demo: bool) -> None:
     @api.post("/key", dependencies=[*login, Depends(not_in_demo)])
     def key_save(p: dict = Body()) -> dict:
         return {"result": openrouter.save_key(str(p.get("key", ""))), "hasKey": openrouter.has_key()}
+
+    # -- feedback naar Tess: pas na toestemming; de sleutel gaat alleen naar binnen --
+    @api.get("/share", dependencies=[*login, Depends(not_in_demo)])
+    def share_status() -> dict:
+        return share.status()
+
+    @api.post("/share", dependencies=[*login, Depends(not_in_demo)])
+    def share_change(p: dict = Body()) -> dict:
+        result = "ok"
+        if p["do"] == "on":
+            if p.get("agree") is not True:
+                raise HTTPException(400)
+            result = share.turn_on(str(p.get("name", "")), str(p.get("key", "")))
+        elif p["do"] == "off":
+            share.turn_off()
+        if result == "ok" and p["do"] in ("on", "send"):
+            share.send(get_searcher())
+        return {**share.status(), "result": result}
 
     before = len(web.router.routes)
     web.include_router(api)

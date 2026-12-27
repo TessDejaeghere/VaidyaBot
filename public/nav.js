@@ -3,7 +3,7 @@
 (() => {
   const LABELS = {
     chat: ["💬", "Chat"], glossary: ["📖", "Glossary"], notes: ["📝", "My notes"], articles: ["📚", "Articles"],
-    compare: ["🔍", "Compare text versions"], key: ["🔑", "OpenRouter key"],
+    compare: ["🔍", "Compare text versions"], share: ["📤", "Send feedback"], key: ["🔑", "OpenRouter key"],
   };
   // knoppen van Chainlit zelf die alleen een pictogram hebben; public/custom.css zet de naam erbij
   const NAMES = { "search-chats-button": "Search", "new-chat-button": "New chat", "upload-button": "Add PDF", "chat-settings-open-modal": "Settings" };

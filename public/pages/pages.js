@@ -1,4 +1,4 @@
-// De pagina's uit het menu links. Het adres zegt welke: /vb/page#glossary, #notes, #articles, #compare of #key. Gegevens: app/pages.py.
+// De pagina's uit het menu links. Het adres zegt welke: /vb/page#glossary, #notes, #articles, #compare, #share of #key. Gegevens: app/pages.py.
 const main = document.getElementById("page");
 const [PAGE, FIRST] = location.hash.slice(1).split(":").map(decodeURIComponent);
 
@@ -480,5 +480,54 @@ function key() {
   return () => { note = null; if (!busy) load(); };
 }
 
-const refresh = { glossary, notes: noteList, articles, compare, key }[PAGE]?.(FIRST);
+// -- feedback naar Tess: pas na toestemming ----------------------------------------
+function share() {
+  const WRONG = { name: "Fill in your name first.", format: "This does not look like the right key. It starts with github_pat_. Copy the whole key and try again.",
+    key: "GitHub does not accept this key. It may have expired. Ask Tess for a new one.", access: "This key does not give access to the place where the feedback goes. Ask Tess for a new one.",
+    public: "Nothing was sent: the place where the feedback goes is not private. Please tell Tess.", offline: "There is no connection to GitHub at the moment. VaidyaBot will try again the next time you start a chat.",
+    failed: "Sending did not work. VaidyaBot will try again the next time you start a chat." };
+  let now = null, note = null, busy = false;
+  const name = h("input", { type: "text", autocomplete: "name" }), key = h("input", { type: "password", autocomplete: "off", placeholder: "github_pat_…" });
+  const agree = h("input", { type: "checkbox", id: "agree", onchange: () => fill() });
+  async function act(body, done) {
+    if (busy) return;
+    busy = true; note = null;
+    fill();
+    try {
+      now = await api("share", body);
+      const wrong = now.result !== "ok" ? now.result : body.do === "off" ? null : now.error;
+      note = wrong ? [WRONG[wrong] || FAILED, true] : [done];
+      if (now.result === "ok") { key.value = ""; agree.checked = false; }
+    } catch { note = [FAILED, true]; }
+    busy = false;
+    fill();
+  }
+  const date = (s) => new Date(s).toLocaleString("en-GB", { dateStyle: "long", timeStyle: "short" });
+  const what = () => [
+    h("p", h("b", "This is sent:")),
+    h("ul", h("li", "your corrections of translations and Sanskrit, and your choices between text versions"), h("li", "references you reported as wrong"),
+      h("li", "👍 and 👎 at the sources, with the question you asked"), h("li", "your notes, with the question they belong to"), h("li", "your changes to the glossary")),
+    h("p", h("b", "This always stays on your computer:"), " your conversations, your articles and your OpenRouter key."),
+    h("p.small", "It goes to a private page on GitHub that only Tess, and people Tess gives access, can open. GitHub is an American service. What has been sent stays in its history, also if you delete it here later.")];
+  const fill = () => draw(h("h1", "Send feedback to Tess"), ...(now.on ? [
+    h("p.lead", `Sending is on, in the name of ${now.name}. VaidyaBot sends what is new once a day, when you start a chat.`),
+    h("p", now.last ? `Last sent: ${date(now.last)}. ` : "Nothing has been sent yet. ", now.waiting ? `${now.waiting} new since then.` : now.last && "Nothing new since then."),
+    now.error && !note && message(WRONG[now.error] || FAILED, true),
+    h("div.row", button(busy ? "Sending…" : "Send now", () => act({ do: "send" }, "Everything has been sent."), { disabled: busy }, ".main"),
+      button("Turn off", () => act({ do: "off" }, "Sending is off. Nothing more will be sent."), { disabled: busy })),
+    note && message(...note), what(),
+    (now.error === "key" || now.error === "access") && [field("New key from Tess", key), h("div.row", button("Save the new key", () => act({ do: "on", name: now.name, key: key.value, agree: true }, "The key works and everything has been sent."), { disabled: busy }))],
+  ] : [
+    h("p.lead", "Your corrections help to improve VaidyaBot. If you agree, VaidyaBot sends them to Tess once a day. Nothing is sent until you turn this on."),
+    what(), field("Your name", name), !now.hasKey && field("Key from Tess", key, "(you only need this once)"),
+    h("div.row", agree, h("label", { for: "agree", style: "margin: 0; font-weight: normal" }, "I agree that the items above are sent to Tess. I can turn this off at any time.")),
+    h("div.row", button(busy ? "Checking…" : "Turn on", () => act({ do: "on", name: name.value, key: key.value, agree: agree.checked }, "Sending is on, and everything so far has been sent."), { disabled: busy || !agree.checked }, ".main")),
+    note && message(...note)]));
+  const load = () => api("share").then((r) => { now = r; if (!name.value) name.value = r.name; fill(); }).catch(() => draw(h("h1", "Send feedback to Tess"), message(FAILED, true)));
+  waiting("Send feedback to Tess");
+  load();
+  return () => { note = null; if (!busy) load(); };
+}
+
+const refresh = { glossary, notes: noteList, articles, compare, share, key }[PAGE]?.(FIRST);
 addEventListener("message", (e) => { if (e.origin === location.origin && e.data?.vb === "show") refresh?.(e.data.detail); });

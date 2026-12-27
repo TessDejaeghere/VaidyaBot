@@ -19,7 +19,7 @@ from chainlit.server import app as web
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app import pages  # noqa: E402
-from rag import articles, compare, literature, local_llm, notes, paths, update  # noqa: E402
+from rag import articles, compare, literature, local_llm, notes, paths, share, update  # noqa: E402
 from rag.grammar import analysis  # noqa: E402
 from rag.halves import split_translation, split_verse  # noqa: E402
 from rag.answer import LOCAL_MODEL, answer, citation, origin_note, export_rows, kind, translation  # noqa: E402
@@ -368,6 +368,8 @@ async def start() -> None:
     if not DEMO_PASSWORD and not openrouter.has_key():
         await _key_panel("VaidyaBot needs a key to answer questions online. You only have to do this once.")
     _background(_offer_update())
+    if not DEMO_PASSWORD:
+        _background(asyncio.to_thread(share.daily, get_searcher))
 
 
 @cl.on_chat_resume
@@ -790,6 +792,9 @@ async def on_stop() -> None:
 @cl.on_message
 async def main(message: cl.Message) -> None:
     query = message.content.strip()
+    if share.KEY.search(query):
+        await cl.Message("This is a key for sending feedback. Paste it on the page **📤 Send feedback** in the menu on the left, not in the chat. It was not sent anywhere.").send()
+        return
     if not DEMO_PASSWORD and openrouter.KEY.search(query):
         await _key_in_chat(message)
         return
