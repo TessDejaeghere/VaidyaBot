@@ -23,7 +23,7 @@ EMBED_URL = f"https://www.python.org/ftp/python/{PY_VERSION}/python-{PY_VERSION}
 GET_PIP = "https://bootstrap.pypa.io/get-pip.py"
 
 COPY_DIRS = ["app", "rag", "public", ".chainlit",
-             "data/index_etexts", "data/corpus", "data/translations_en", "data/translations_split", "data/literature", "data/page_maps", "local_llm", "models/search", "data/compare", "data/corpus_etexts", "assets"]
+             "data/index_etexts", "data/corpus", "data/translations_en", "data/translations_split", "data/literature", "data/reference", "data/page_maps", "local_llm", "models/search", "data/compare", "data/corpus_etexts", "assets"]
 # per map niet meenemen: paden van deze computer
 SKIP = {"local_llm": ["config.json"]}
 COPY_FILES = ["chainlit.md", "data/annotations/words.db", "data/lexicon.json", "data/lexicon_iast.json", "data/lexicon_nl.json",

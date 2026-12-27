@@ -9,6 +9,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 import chainlit as cl
 import pandas as pd
@@ -196,6 +197,11 @@ def _preload() -> None:
         cl.logger.exception("vooraf laden mislukt")
     finally:
         _loaded.set()
+    try:
+        if not DEMO_PASSWORD and articles.waiting():
+            articles.refresh(get_searcher())  # artikelen uit een oudere versie, na het laden zodat niemand erop wacht
+    except Exception:  # noqa: BLE001
+        cl.logger.exception("artikelen bijwerken mislukt")
 
 
 @cl.on_app_startup
@@ -428,8 +434,9 @@ READING = "\n\n---\n**Further reading**: "
 
 def _source_actions(sources: list[dict], question: str) -> list[cl.Action]:
     actions = []
+    own = get_searcher() if not DEMO_PASSWORD and articles.load() else None
     for i, r in enumerate(sources, 1):
-        mark = " ✓" if r.get("cited") else ""
+        mark = (" ✓" if r.get("cited") else "") + (" 📚" if own and articles.is_cited(r, own) else "")
         actions.append(cl.Action(name="open_source", payload={"i": i, "id": r["id"], "question": question}, label=(
             f"[#{i}]{mark} {short_name(r['work'], r['commentator'])}, {r['section']} {r['chapter_n']}.{r['passage']}{f' ({c})' if (c := origin_note(r)) else ''}")))
     if sources:
@@ -438,6 +445,18 @@ def _source_actions(sources: list[dict], question: str) -> list[cl.Action]:
         actions.append(cl.Action(name="export_report", payload={}, label="📄 Download as report (Word)"))
         actions.append(cl.Action(name="export_excel", payload={}, label="⬇ Export to Excel"))
     return actions
+
+
+OWN_ARTICLES = "#vb-articles-"  # public/nav.js opent dan de pagina Articles met deze vraag
+
+
+def _own_articles(sources: list[dict], question: str) -> str:
+    """Verwijst naar wat de eigen artikelen hierover zeggen; opzoeken gebeurt op deze computer."""
+    if DEMO_PASSWORD or not sources or not articles.load():
+        return ""
+    s = get_searcher()
+    marked = " 📚 = cited in one of your own articles." if any(articles.is_cited(r, s) for r in sources) else ""
+    return f"{marked}\n\n📚 [Look up this question in your own articles]({OWN_ARTICLES}{quote(question, safe='')})"
 
 
 SCHOLARS_NOTE = "*from your own articles. These are modern interpretations, not the Sanskrit texts.*\n\n"
@@ -577,6 +596,7 @@ def _panel_props(r: dict) -> dict:
         "canCompare": compare.has_pair(r["id"]),
         "division": _division(r),
         "words": analysis(r["id"], r["text_iast"]),
+        "hasArticles": not DEMO_PASSWORD and bool(articles.load()),
     }
 
 
@@ -669,13 +689,13 @@ async def _add_articles(files: list) -> None:
         msg.content = "\n\n".join([*done, f"⏳ Reading {i} of {len(files)}: {f.name}…"])
         await msg.update()
         try:
-            a = await asyncio.to_thread(articles.add, f.path, f.name)
+            a = await asyncio.to_thread(lambda f=f: articles.add(f.path, f.name, get_searcher()))
             done.append(f"✅ {f.name}: added as *{a['author'] or 'author unknown'}{', ' + a['year'] if a['year'] else ''}, {a['title']}*.")
         except articles.ArticleError as e:
             done.append(f"⚠️ {f.name}: {e}")
         except Exception:  # noqa: BLE001
             cl.logger.exception("article failed")
-            done.append(f"⚠️ {f.name}: this did not work. Check your internet connection and your OpenRouter credit, and try again.")
+            done.append(f"⚠️ {f.name}: this did not work. Please try again.")
     await asyncio.sleep(0.5)  # anders kan het bewaren van "Reading…" dit resultaat nog inhalen
     msg.content = "\n\n".join(done) + ("\n\nPlease check author, year and title in the list, and correct them where needed, under 📚 Articles in the menu on the left." if "✅" in "".join(done) else "")
     await msg.update()
@@ -877,11 +897,11 @@ async def main(message: cl.Message) -> None:
                  if not commentators and not named and "not found in the passages" in result["answer"].lower() else "")
     msg.content = understood + also + _with_links(result["answer"]) + only_root + (NOTES_READ + f"\n{used}" if used else "") + (
         FOOTER + "click one to read the passage and, if needed, correct the translation or the Sanskrit. ✓ = used in the answer."
-        if sources else "")
+        if sources else "") + await asyncio.to_thread(_own_articles, sources, question)
     msg.metadata = {"turn": turn}  # zodat het gesprek later verder kan
     msg.actions = _source_actions(sources, question)
     await msg.update()
     if sources and not local and settings.get("literatuur", True):
         _background(_add_reading(msg, question))
-    if not local and not DEMO_PASSWORD and articles.load():
+    if not local and not DEMO_PASSWORD and any(a.get("online") is True for a in articles.load()):
         _background(_add_scholars(msg, question, model))

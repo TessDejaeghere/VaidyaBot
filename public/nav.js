@@ -34,6 +34,8 @@
       box.id = "vb-pages";
       document.body.append(box);
     }
+    // in een smal venster ligt het bronpaneel als dialoog over alles heen: eerst sluiten
+    if (document.querySelector('[role="dialog"]')) document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     box.hidden = false;
     place();
     Object.entries(frames).forEach(([k, f]) => { f.hidden = k !== page; });
@@ -109,6 +111,15 @@
     const after = [...document.querySelectorAll("button")].filter((b) => b.textContent.startsWith(`[#${n}]`)
       && e.target.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
     after[0]?.click();
+  }, true);
+
+  // "Look up this question in your own articles" onder een antwoord
+  document.addEventListener("click", (e) => {
+    const q = e.target.closest?.('a[href*="#vb-articles-"]')?.getAttribute("href").split("#vb-articles-")[1];
+    if (q === undefined) return;
+    e.preventDefault();
+    e.stopPropagation();
+    show("articles", decodeURIComponent(q));
   }, true);
 
   let tries = 0;

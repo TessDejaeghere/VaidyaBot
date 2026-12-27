@@ -4,7 +4,9 @@ public/nav.js zet het menu in de zijbalk en legt een pagina als apart venster (i
 openstaan, ook terwijl er een antwoord geschreven wordt. public/pages/pages.js tekent de pagina's met de gegevens van hieronder.
 """
 import asyncio
+import re
 import tempfile
+import threading
 from pathlib import Path
 
 from chainlit.auth import get_current_user
@@ -12,14 +14,20 @@ from chainlit.logger import logger
 from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
-from rag import articles, compare, lexicon_extra, literature, notes, openrouter
-from rag.answer import citation
+from rag import articles, compare, dictionary, lexicon_extra, literature, notes, openrouter, reference
+from rag.answer import citation, translation
+from rag.grammar import analysis
 
-VERSION = 1  # ophogen na een wijziging in public/pages, anders toont de browser de oude
+VERSION = 4  # ophogen na een wijziging in public/pages, anders toont de browser de oude
 SHELL = f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>VaidyaBot</title><meta name="viewport" content="width=device-width">
 <link rel="stylesheet" href="/public/pages/pages.css?v={VERSION}"></head>
 <body><main id="page"></main><script src="/public/pages/pages.js?v={VERSION}"></script></body></html>"""
+
+
+def _passage(r: dict) -> dict:
+    return {"id": r["id"], "page": r["page"], "text": r["text"], "label": f"{r['author'] or 'Author unknown'}{' (' + r['year'] + ')' if r['year'] else ''}",
+            "title": r["title"], "how": r.get("how"), "cited": r.get("cited"), "moved": bool(r.get("moved"))}
 
 
 def register(web, get_searcher, demo: bool) -> None:
@@ -67,6 +75,52 @@ def register(web, get_searcher, demo: bool) -> None:
         asyncio.get_running_loop().run_in_executor(None, refresh_terms)  # de zoekmachine kan nog aan het laden zijn: niet op wachten
         return {"rows": lexicon_extra.glossary(base)}
 
+    # -- naslagwerken: plantenglossarium en Monier-Williams --
+    @api.get("/reference/search", dependencies=login)
+    def reference_search(q: str = "") -> dict:
+        return {**reference.search(q[:80]), "available": reference.available()}
+
+    @api.get("/reference/entry", dependencies=login)
+    def reference_entry(id: str) -> dict:  # noqa: A002
+        if not (r := reference.entry(id)):
+            raise HTTPException(404)
+        return r
+
+    @api.get("/reference/verse", dependencies=login)
+    def reference_verse(id: str) -> dict:  # noqa: A002
+        s = get_searcher()
+        if not (rec := s.by_id(id)):
+            raise HTTPException(404)
+        plants = {r["id"]: r for i in articles.verse_ids(rec, s) for r in reference.at_verse(i)}  # bij een commentaar: het vers zelf
+        lines = analysis(rec["id"], rec["text_iast"]) if dictionary.available() else []
+        return {"plants": list(plants.values()), "tokens": dictionary.tokens(rec["text_iast"], lines) if lines else [], "words": [w for line in lines for w in line["words"]]}
+
+    @api.get("/dictionary/search", dependencies=login)
+    def dictionary_search(q: str = "") -> dict:
+        return {**dictionary.search(q[:80]), "available": dictionary.available()}
+
+    @api.get("/dictionary/entry", dependencies=login)
+    def dictionary_entry(id: str) -> dict:  # noqa: A002
+        if not re.fullmatch(r"mw\d+", id) or not (r := dictionary.entry(id)):
+            raise HTTPException(404)
+        return r
+
+    @api.get("/dictionary/word", dependencies=login)
+    def dictionary_word(w: str, verb: bool | None = None) -> dict:
+        """Uitleg bij één woord uit een vers of vertaling: eerst de eigen woordenlijst, dan de plant, dan Monier-Williams."""
+        w = w[:80]
+        own = next((r for r in lexicon_extra.glossary(lexicon_extra.base_list()) if r["status"] != "hidden" and r["description"]
+                    and reference.fold(w) in {reference.fold(x) for x in (r["term"], r.get("iast") or "", *r["variants"])}), None)
+        plant = None if verb else reference.plant(w)
+        return {"word": w, "own": own and {"term": own["term"], "description": own["description"]},
+                "plant": plant and {k: plant[k] for k in ("id", "iast", "botanical")}, "parts": dictionary.explain(w, verb)}
+
+    @api.get("/reference/text", dependencies=login)
+    def reference_text(id: str) -> dict:  # noqa: A002
+        if not (rec := get_searcher().by_id(id)):
+            raise HTTPException(404)
+        return {"label": citation(rec), "sanskrit": rec["text_iast"], "translation": translation(rec)[0] or ""}
+
     # -- notities --
     def note_rows() -> list[dict]:
         rows = notes.load()
@@ -89,7 +143,7 @@ def register(web, get_searcher, demo: bool) -> None:
     # -- eigen artikelen --
     @api.get("/articles", dependencies=[*login, Depends(not_in_demo)])
     def article_list() -> dict:
-        return {"rows": articles.load(), "hasKey": openrouter.has_key(), "maxMb": articles.MAX_MB}
+        return {"rows": articles.load(), "maxMb": articles.MAX_MB}
 
     @api.post("/articles", dependencies=[*login, Depends(not_in_demo)])
     def article_change(p: dict = Body()) -> dict:
@@ -98,6 +152,27 @@ def register(web, get_searcher, demo: bool) -> None:
         elif p["do"] == "delete":
             articles.delete(p["id"])
         return {"rows": articles.load()}
+
+    adding = threading.Lock()  # één tegelijk: inlezen vraagt de hele processor
+    progress = {"done": 0, "total": 0}
+
+    @api.get("/articles/progress", dependencies=[*login, Depends(not_in_demo)])
+    def article_progress() -> dict:
+        return progress
+
+    @api.get("/articles/search", dependencies=[*login, Depends(not_in_demo)])
+    def article_search(q: str = "") -> dict:
+        """Letterlijke fragmenten; vraag en artikelen blijven op deze computer."""
+        found = articles.search(q[:500], get_searcher(), limit=8) if len(q.strip()) > 2 else []
+        return {"rows": [_passage(r) for r in found]}
+
+    @api.get("/articles/verse", dependencies=[*login, Depends(not_in_demo)])
+    def article_verse(id: str, related: bool = False) -> dict:  # noqa: A002
+        s = get_searcher()
+        if not (rec := s.by_id(id)):
+            raise HTTPException(404)
+        rows = articles.related(rec, s) if related else articles.cited(rec, s)
+        return {"rows": [_passage(r) for r in rows]}
 
     @api.post("/articles/file", dependencies=[*login, Depends(not_in_demo)])
     def article_add(file: UploadFile) -> dict:
@@ -110,12 +185,15 @@ def register(web, get_searcher, demo: bool) -> None:
             path = Path(d) / "upload.pdf"
             path.write_bytes(file.file.read())
             try:
-                a = articles.add(path, name)
+                with adding:
+                    a = articles.add(path, name, get_searcher(), lambda done, total: progress.update(done=done, total=total))
             except articles.ArticleError as e:
                 return {"error": str(e)}
             except Exception:  # noqa: BLE001
                 logger.exception("article failed")
-                return {"error": "this did not work. Check your internet connection and your OpenRouter credit, and try again."}
+                return {"error": "this did not work. Please try again."}
+            finally:
+                progress.update(done=0, total=0)
         return {"added": f"{a['author'] or 'author unknown'}{', ' + a['year'] if a['year'] else ''}, {a['title']}", "rows": articles.load()}
 
     @api.get("/articles/{art_id}/pdf", dependencies=[*login, Depends(not_in_demo)])

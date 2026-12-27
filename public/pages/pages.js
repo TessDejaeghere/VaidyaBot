@@ -40,7 +40,127 @@ const waiting = (title, text = "Loading…") => draw(h("h1", title), h("p.small"
 const flat = (s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/sh/g, "s").replace(/ch/g, "c").replace(/ri/g, "r").replace(/[^a-z0-9]+/g, " ");
 const loose = (s) => flat(s).replace(/ /g, "").replace(/d$/, "t"); // yonivyāpad = yonivyāpat
 
-function glossary() {
+const GLOSSARY = [["terms", "My terms"], ["sc", "🌿 Plant names"], ["mw", "Dictionary"]];
+const glossaryTabs = (now) => h("div.tabs", GLOSSARY.map(([k, label]) => button(label, () => { if (k !== now) glossaryTab(k); }, { "aria-pressed": String(k === now) })));
+let glossaryNow = null;
+function glossaryTab(k, entry) {
+  glossaryNow = k;
+  if (k === "terms") terms(); else if (k === "mw") dictionary(entry); else reference(k, entry);
+}
+/** first: een trefwoord uit een naslagwerk, bijvoorbeeld "sc112" of "mw500" (vanuit het bronpaneel). */
+function glossary(first) {
+  const go = (id) => /^(?:sc|mw)\d+$/.test(id || "") ? glossaryTab(id.slice(0, 2), id) : !glossaryNow && glossaryTab("terms");
+  go(first);
+  return go;
+}
+
+const BOOKS = {
+  sc: { title: "Singh & Chunekar 1972", placeholder: "Sanskrit or botanical name, e.g. aśoka or Saraca…",
+    lead: "Plant names in Caraka, Suśruta and Aṣṭāṅgahṛdaya, with the places where each name occurs and, for part of them, the botanical name.",
+    source: "T. B. Singh and K. C. Chunekar, Glossary of Vegetable Drugs in Bṛhattrayī (Varanasi, 1972). Botanical names as in the book." },
+};
+const TEXTS = { "C.S.": "Caraka", "S.S.": "Suśruta", "A.H.": "Aṣṭāṅgahṛdaya" };
+function reference(book, first) {
+  const B = BOOKS[book], out = h("div"), STATUS = { probable: "reading probable", check: "❔ reading uncertain" };
+  let timer = 0, asked = 0;
+  const search = h("input", { type: "search", "aria-label": `Search ${B.title}`, placeholder: B.placeholder, oninput: () => { clearTimeout(timer); timer = setTimeout(look, 250); } });
+  const name = (e) => [h("span.term.serif", e.iast), " ", h("span.small", { lang: "sa" }, e.deva), e.gender && h("span.small", ` ${e.gender}`), STATUS[e.sure] && h("span.tag", STATUS[e.sure])];
+  const botanical = (e) => [e.botanical && h("p", "🌿 ", h("em", e.botanical)), e.also && h("p.small", `Also discussed: ${e.also}`)];
+  async function look() {
+    const mine = ++asked, q = search.value.trim();
+    if (!q) { out.replaceChildren(h("p.small", "Type a word to search. Diacritics are not needed.")); return; }
+    try {
+      const r = await api(`reference/search?q=${encodeURIComponent(q)}`);
+      if (mine !== asked) return;
+      out.replaceChildren(!r.available ? h("p", "This glossary is not on this computer yet.") : r.rows.length ? h("div", r.total > r.rows.length && h("p.small", `${r.total.toLocaleString("en")} words found; the first ${r.rows.length} are shown.`),
+        r.rows.map((e) => h("div.item", h("div.head", h("p", name(e)), h("div.tools", plain(e.cited ? `${e.cited} place${e.cited === 1 ? "" : "s"} ▸` : "open ▸", () => show(e.id), { "aria-label": `Open ${e.iast}` }))), botanical(e))))
+        : h("p", q.length < 2 ? "Please type at least two letters." : "No words found."));
+    } catch { if (mine === asked) out.replaceChildren(message(FAILED, true)); }
+  }
+  async function show(id) {
+    const mine = ++asked;
+    let e;
+    try { e = await api(`reference/entry?id=${id}`); } catch { out.replaceChildren(message(FAILED, true)); return; }
+    if (mine !== asked) return;
+    const texts = [...new Set(e.cites.map((c) => c.text))];
+    const place = (c) => {
+      const label = `${c.place}${c.by ? ` (${c.by})` : ""}`;
+      if (!c.verse) return h("span.place", label);
+      const b = plain(`${c.how === "number" ? "❔ " : ""}${label}`, () => verse(c, b), { "aria-expanded": "false", title: "Show this verse" });
+      return b;
+    };
+    out.replaceChildren(h("div", h("p", plain(search.value.trim() ? "← Search results" : "← Back", look)),
+      h("h2", name(e)), botanical(e),
+      e.under && h("p.small", "Under: ", plain(e.under.iast, () => show(e.under.id))),
+      h("p", h("a", { href: e.scan, target: "_blank", rel: "noreferrer" }, `📖 page ${e.page} of the book`), h("span.small", " (archive.org, needs internet)")),
+      e.cites.length > 0 && h("h2", "Where it occurs"),
+      e.cites.some((c) => c.verse) && h("p.small", "Click a place to read the verse.", e.cites.some((c) => c.how === "number") && " ❔ = the number exists, but VaidyaBot did not find the word in that verse."),
+      texts.map((t) => h("div.item", h("p", h("b", TEXTS[t] || t)), h("div.places", e.cites.filter((c) => c.text === t).map(place)))),
+      e.below.length > 0 && [h("h2", "Words listed under this one"), h("div.places", e.below.map((x) => plain(x.iast, () => show(x.id))))]));
+    scrollTo(0, 0);
+  }
+  async function verse(c, b) {
+    const box = b.closest(".item"), open = box.querySelector(".verse"), again = b.getAttribute("aria-expanded") === "true";
+    open?.remove();
+    box.querySelectorAll("[aria-expanded=true]").forEach((x) => x.setAttribute("aria-expanded", "false"));
+    if (again) return;
+    b.setAttribute("aria-expanded", "true");
+    const spot = h("div.verse", h("p.small", { role: "status" }, "Loading… Just after starting VaidyaBot this can take a minute."));
+    box.append(spot);
+    try {
+      const v = await api(`reference/text?id=${encodeURIComponent(c.verse)}`);
+      spot.replaceChildren(h("div", h("p", h("b", v.label)),
+        c.how === "moved" && h("p.small", `The book says ${c.place}. It uses an edition with other verse numbers; VaidyaBot found the word here.`),
+        c.how === "number" && h("p.small", "Please check: VaidyaBot did not find this word here. It can have another spelling, or another verse number in the book’s edition."),
+        h("p.serif", v.sanskrit), h("p.serif", v.translation ? v.translation.split(/\*([^*\n]+)\*/).map((t, i) => i % 2 ? h("em", t) : t) : "(no translation available yet)")));
+    } catch { spot.replaceChildren(message(FAILED, true)); }
+  }
+  draw(h("h1", "Glossary"), glossaryTabs(book), h("p.lead", B.lead), h("div.row", search), out,
+    h("p.small.source", `Source: ${B.source} Index by `, h("a", { href: "https://github.com/sushrutaproject/glossaries", target: "_blank", rel: "noreferrer" }, "The Sushruta Project"),
+      " (", h("a", { href: "https://creativecommons.org/licenses/by/4.0/", target: "_blank", rel: "noreferrer" }, "CC BY 4.0"), "), read from scans by machine, so mistakes are possible. VaidyaBot compared the places with its own texts."));
+  if (first) show(first); else { look(); search.focus(); }
+}
+
+/** Monier-Williams. In de uitleg staat Sanskriet tussen sterretjes; een klik erop zoekt dat woord op. */
+function dictionary(first) {
+  const out = h("div");
+  let timer = 0, asked = 0;
+  const search = h("input", { type: "search", "aria-label": "Search the dictionary", placeholder: "Sanskrit word, e.g. garbha or raktapitta, or an English word…", oninput: () => { clearTimeout(timer); timer = setTimeout(look, 250); } });
+  const find = (word) => { search.value = word; look(); scrollTo(0, 0); };
+  const rich = (text) => text.split(/\*([^*\n]+)\*/).map((t, i) => i % 2 ? h("em.word", { role: "button", tabindex: "0", title: "Look up this word", onclick: () => find(t), onkeydown: (e) => { if (e.key === "Enter") find(t); } }, t) : t);
+  const sense = ([gender, text, medical]) => h("li", gender && h("span.small", `${gender} `), rich(text), medical && h("span.tag", { title: "The dictionary refers to a medical text here" }, "medical text"));
+  async function look() {
+    const mine = ++asked, q = search.value.trim();
+    if (!q) { out.replaceChildren(h("p.small", "Type a word to search. Diacritics are not needed. An English word works too, if it is not a Sanskrit word.")); return; }
+    try {
+      const r = await api(`dictionary/search?q=${encodeURIComponent(q)}`);
+      if (mine !== asked) return;
+      out.replaceChildren(!r.available ? h("p", "The dictionary is not on this computer yet.") : r.rows.length ? h("div",
+        r.english && h("p.small", "Not found as a Sanskrit word. These entries have it in their explanation:"),
+        r.total > r.rows.length && h("p.small", `${r.total.toLocaleString("en")} words found; the first ${r.rows.length} are shown.`),
+        r.rows.map((e) => h("div.item", h("div.head", h("p", h("span.term.serif", e.head)), h("div.tools", plain(e.more > 0 ? `${e.more} more ▸` : "open ▸", () => show(e.id), { "aria-label": `Open ${e.head}` }))), h("ul", e.senses.slice(0, 3).map(sense))))) : h("p", "No words found."));
+    } catch { if (mine === asked) out.replaceChildren(message(FAILED, true)); }
+  }
+  async function show(id) {
+    const mine = ++asked;
+    let e;
+    try { e = await api(`dictionary/entry?id=${id}`); } catch { out.replaceChildren(message(FAILED, true)); return; }
+    if (mine !== asked) return;
+    const senses = e.senses.flatMap(([g, t, m]) => t.split("\n").map((part, i) => [i ? "" : g, part.trim(), m && !e.verb])).filter((s) => s[0] || s[1]);
+    out.replaceChildren(h("div", h("p", plain(search.value.trim() ? "← Search results" : "← Back", look)),
+      h("h2", h("span.serif", e.parts), e.parts !== e.head && h("span.small", ` (${e.head})`)),
+      h("ol", senses.map(sense)), h("p.small", `Printed dictionary, page ${e.page}.`)));
+    scrollTo(0, 0);
+  }
+  draw(h("h1", "Glossary"), glossaryTabs("mw"),
+    h("p.lead", "Monier-Williams, the large Sanskrit–English dictionary of 1899. It is a general dictionary, so a medical text can use a word in a narrower sense. ", h("span.tag", "medical text"), " marks meanings for which the dictionary itself refers to Suśruta, Caraka or another medical text."),
+    h("div.row", search), out,
+    h("p.small.source", "Source: M. Monier-Williams, A Sanskrit-English Dictionary (Oxford, 1899). Digital edition: ", h("a", { href: "https://www.sanskrit-lexicon.uni-koeln.de", target: "_blank", rel: "noreferrer" }, "Cologne Digital Sanskrit Dictionaries"),
+      ", © The Sanskrit Library and Thomas Malten, ", h("a", { href: "https://creativecommons.org/licenses/by-nc-sa/3.0/", target: "_blank", rel: "noreferrer" }, "CC BY-NC-SA 3.0"), " (not for commercial use). For VaidyaBot the frequent abbreviations were written in full."));
+  if (first) show(first); else { look(); search.focus(); }
+}
+
+function terms() {
   const TAG = { own: "added by you", changed: "changed by you", hidden: "deleted" };
   let rows = [], filter = "all", form = null, note = null, busy = false;
   const list = h("div"), foot = h("div"), filters = h("div.row"), newForm = h("div");
@@ -100,12 +220,12 @@ function glossary() {
   }
   waiting("Glossary");
   api("glossary").then((r) => {
+    if (glossaryNow !== "terms") return;
     rows = r.rows;
-    draw(h("h1", "Glossary"), h("p.lead", "If your question contains one of these terms or its meaning, VaidyaBot also searches the texts for the Sanskrit term and its spellings."),
+    draw(h("h1", "Glossary"), glossaryTabs("terms"), h("p.lead", "If your question contains one of these terms or its meaning, VaidyaBot also searches the texts for the Sanskrit term and its spellings."),
       h("div.row", h("div", { style: "flex: 1 1 240px" }, search), button("➕ New term", () => open(null), {}, ".main")), filters, newForm, list, foot);
     fill();
-  }).catch(() => draw(h("h1", "Glossary"), message(FAILED, true)));
-  return () => {};
+  }).catch(() => glossaryNow === "terms" && draw(h("h1", "Glossary"), glossaryTabs("terms"), message(FAILED, true)));
 }
 
 // -- notities ------------------------------------------------------------------
@@ -162,9 +282,32 @@ function literature(counted) {
 }
 
 // -- eigen artikelen -----------------------------------------------------------
-function articles() {
-  let rows = [], hasKey = true, maxMb = 50, edit = null, sure = null, log = [], busy = false, reading = null;
+function articles(first) {
+  let rows = [], maxMb = 50, edit = null, sure = null, log = [], busy = false, reading = null;
   let tab = "mine", all = null; // all = aantal werken dat al in VaidyaBot zit
+  let found = null, asked = 0; // found: null, "busy", "failed" of de gevonden fragmenten
+  const question = h("input", { type: "search", "aria-label": "Search your articles", placeholder: "Ask a question or type a few words…",
+    onkeydown: (e) => { if (e.key === "Enter") look(); } });
+  async function look(text) {
+    if (text !== undefined) question.value = text;
+    if (question.value.trim().length < 3) { found = null; fill(); return; }
+    const turn = ++asked;
+    found = "busy";
+    fill();
+    let r;
+    try { r = (await api(`articles/search?q=${encodeURIComponent(question.value)}`)).rows; } catch { r = "failed"; }
+    if (turn === asked) { found = r; fill(); }
+  }
+  const shown = (r) => { // lange fragmenten eerst kort
+    const cut = r.text.length > 520 ? r.text.lastIndexOf(" ", 450) : 0, p = h("p.serif", `… ${cut ? r.text.slice(0, cut) : r.text} …`);
+    if (cut) p.append(" ", plain("show all", () => p.replaceChildren(`… ${r.text} …`)));
+    return p;
+  };
+  const passage = (r) => h("div.item", h("p", h("span.term", r.label), `, PDF p. ${r.page}`), h("p.small", r.title), shown(r),
+    h("div.tools", plain("📄 open on this page", () => { reading = { ...r, back: "← Search results" }; fill(); })));
+  const results = () => found === "busy" ? h("p", { role: "status" }, "⏳ Searching your articles…") : found === "failed" ? message(FAILED, true)
+    : found && h("div", h("h2", "Passages that fit best"), h("p.small", { role: "status" }, found.length ? "These are the authors’ own words, the best match first. The last ones may not be about your question." : "Nothing found."),
+      found.map(passage), h("div.row", button("Clear the search", () => { asked++; question.value = ""; found = null; fill(); })), h("h2", "All my articles"));
   const works = literature((n) => { if (n !== all) { all = n; if (!reading) fill(); } });
   const tabs = () => h("div.tabs", [["mine", `My articles (${rows.length})`], ["known", `Already in VaidyaBot${all === null ? "" : ` (${all.toLocaleString("en")})`}`]]
     .map(([k, label]) => button(label, () => { tab = k; fill(); }, { "aria-pressed": String(tab === k) })));
@@ -174,6 +317,12 @@ function articles() {
     if (busy || !files.length) return;
     busy = true;
     log = [];
+    const watch = setInterval(async () => { // een boek inlezen kan minuten duren
+      try {
+        const p = await api("articles/progress"), line = main.querySelector("[data-progress]");
+        if (line) line.replaceChildren(...(p.total ? [h("progress", { value: p.done, max: p.total }), ` ${Math.round(100 * p.done / p.total)}%`] : []));
+      } catch { /* volgende keer */ }
+    }, 1000);
     for (const [i, f] of files.entries()) {
       log.push([`⏳ Reading ${i + 1} of ${files.length}: ${f.name}…`]);
       fill();
@@ -191,6 +340,7 @@ function articles() {
       log[log.length - 1] = line;
       fill();
     }
+    clearInterval(watch);
     busy = false;
     fill();
   }
@@ -204,7 +354,8 @@ function articles() {
       return h("div.form", field("Author", input("author")), field("Year", input("year")), field("Title", input("title")),
         h("div.row", button("Save", () => edit.title.trim() && change({ do: "edit", ...edit }), {}, ".main"), plain("Cancel", () => { edit = null; fill(); })));
     }
-    return h("div.item", h("p", h("span.term", a.author || "Author unknown"), a.year ? ` (${a.year})` : "", `. ${a.title}`), h("p.small", `${a.file}, ${a.pages} pages`),
+    const online = h("input", { type: "checkbox", checked: a.online === true, onchange: (e) => change({ do: "edit", id: a.id, online: e.target.checked }) });
+    return h("div.item", h("p", h("span.term", a.author || "Author unknown"), a.year ? ` (${a.year})` : "", `. ${a.title}`), h("p.small", `${a.file}, ${a.pages} pages`), h("label.inline.small", online, "May be summarised online"),
       h("div.tools", plain("📄 open", () => { reading = a; fill(); }), plain("✏️ edit", () => { edit = { id: a.id, author: a.author, year: a.year, title: a.title }; fill(); }),
         sure === a.id ? [button("Delete this article from VaidyaBot?", () => change({ do: "delete", id: a.id }), {}, ".plain.danger"), plain("Cancel", () => { sure = null; fill(); })]
           : plain("🗑 delete", () => { sure = a.id; fill(); })));
@@ -212,22 +363,27 @@ function articles() {
   function fill() {
     main.className = reading ? "full" : "";
     if (reading) {
-      draw(h("div.row", button("← My articles", () => { reading = null; fill(); }), h("span.small", reading.title)), h("iframe", { src: `/vb/articles/${reading.id}/pdf`, title: reading.title }));
+      draw(h("div.row", button(reading.back || "← My articles", () => { reading = null; fill(); }), h("span.small", reading.title)), h("iframe", { src: `/vb/articles/${reading.id}/pdf${reading.page ? `?p=${reading.page}#page=${reading.page}` : ""}`, title: reading.title }));
       return;
     }
     if (tab === "known") { draw(h("h1", "Articles"), tabs(), works); return; }
-    draw(h("h1", "Articles"), tabs(), h("p.lead", "Add research articles as PDF. If they say something about your question, you get a separate part “What scholars say” below the answer, with author and page."),
-      hasKey ? h("div.row", button(busy ? "Reading…" : "➕ Add a PDF", () => picker.click(), { disabled: busy }, ".main"))
-        : h("p", "To make articles searchable, VaidyaBot first needs your key. ", button("🔑 OpenRouter key", () => parent.vaidyaOpen?.("key"))),
-      h("p.small", "The PDF stays on this computer. To make it searchable, its text is sent once to the online service (OpenRouter), and with a question the fitting fragments are sent along. Only add articles that you may use in this way."),
+    draw(h("h1", "Articles"), tabs(), h("p.lead", "Add research articles as PDF. VaidyaBot finds the verses they cite and shows them next to those verses (📚), and you can search the articles here."),
+      h("p.lead", h("b", "Your articles stay on this computer."), " Only passages of an article that you mark below as “May be summarised online” can be sent out. Searching here works without internet and costs nothing."),
+      h("div.row", button(busy ? "Reading…" : "➕ Add a PDF", () => picker.click(), { disabled: busy }, ".main")),
       h("div", { role: "status" }, log.map(([t, bad]) => h(`p${bad ? ".error" : ""}`, t)),
+        busy && h("p", { "data-progress": true }),
         !busy && log.some(([, bad]) => !bad) && h("p", "Please check author, year and title below, and correct them where needed.")),
-      rows.length ? rows.map(item) : h("p", "You have no articles yet."), picker);
+      rows.length > 0 && h("div.row", { style: "flex-wrap: nowrap" }, question, button("Search", () => look(), { disabled: found === "busy" }, ".main")), results(),
+      rows.length ? [rows.map(item), h("p.small", "“May be summarised online”: with a question in the chat, a few short passages of this article go to the online service (OpenRouter), and you get a part “What scholars say” below the answer. Switch it on only for articles that you may share in this way, for example open-access articles.")]
+        : h("p", "You have no articles yet."), picker);
   }
-  const load = () => api("articles").then((r) => { ({ rows, hasKey, maxMb } = r); fill(); }).catch(() => draw(h("h1", "Articles"), message(FAILED, true)));
+  const load = () => api("articles").then((r) => { ({ rows, maxMb } = r); fill(); }).catch(() => draw(h("h1", "Articles"), message(FAILED, true)));
   waiting("Articles");
   load();
-  return () => { if (!edit && !busy && !reading) load(); };
+  if (first) look(first);
+  return (q) => {
+    if (q) { reading = null; tab = "mine"; look(q); } else if (!edit && !busy && !reading) load();
+  };
 }
 
 // -- tekstversies vergelijken ----------------------------------------------------
