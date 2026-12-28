@@ -28,7 +28,27 @@
 3. **Write.** A language model writes the answer from these passages and names the verse for each statement.
 4. **Check.** You read the sources next to the answer and correct where needed. VaidyaBot remembers your corrections.
 
-The answers are written by a language model through [OpenRouter](https://openrouter.ai), with your own key. A smaller open-source model on your own computer is possible as well: it works offline, but is slower and makes more mistakes.
+## The models
+
+**While you use VaidyaBot**
+
+| Task | Model | Runs |
+|---|---|---|
+| Writing the answer, and the summary of your own articles | [Claude Sonnet 4.5](https://openrouter.ai/anthropic/claude-sonnet-4.5) (standard) or [GPT Astra](https://openrouter.ai/openai/gpt-6-astra) | online |
+| Small steps around the answer: understanding a follow-up question, suggesting Sanskrit search terms, choosing the notes and reading suggestions that fit | [Claude Haiku 5.5](https://openrouter.ai/anthropic/claude-haiku-5.5) | online |
+| Searching the texts by meaning | [text-embedding-3-large](https://openrouter.ai/openai/text-embedding-3-large) | online |
+| Putting the passages found in order | [mmarco-mMiniLMv2-L12-H384-v1](https://huggingface.co/cross-encoder/mmarco-mMiniLMv2-L12-H384-v1) | on your computer |
+| Searching your own articles, and searching the texts offline | [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small) | on your computer |
+
+The online models are used through [OpenRouter](https://openrouter.ai), with your own key. VaidyaBot can also write its answers with an open-source model on your own computer. That works offline, but is slower and makes more mistakes. The installation package does not include such a model.
+
+**Used beforehand, to prepare the texts**
+
+| Task | Model |
+|---|---|
+| English translation of the Sanskrit | [MITRA](https://huggingface.co/buddhist-nlp/mitra-qwen35-translate) (`mitra-qwen35-translate`) by Dharmamitra, run on a computer of the Ghent Centre for Digital Humanities |
+| Word by word analysis | [ByT5-Sanskrit](https://huggingface.co/chronbmm/sanskrit5-multitask) (`sanskrit5-multitask`), run on the same computer |
+| Dividing translations that ran two verses together | [Claude Haiku 5.5](https://openrouter.ai/anthropic/claude-haiku-5.5) |
 
 ## The texts
 
